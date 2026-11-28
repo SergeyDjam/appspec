@@ -291,7 +291,10 @@ pub fn verify_remote_index(
     allow_unsigned: bool,
 ) -> Result<()> {
     if trusted.is_empty() {
-        eprintln!("warning: no trusted keys configured; index signature not verified");
+        static WARN_ONCE: std::sync::Once = std::sync::Once::new();
+        WARN_ONCE.call_once(|| {
+            eprintln!("warning: no trusted keys configured; index signature not verified");
+        });
         return Ok(());
     }
 

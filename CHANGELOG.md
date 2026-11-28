@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.19] - 2026-11-28
+
+### Added
+
+- **`[[components.files]].overwrite = false`** — the launcher writes the
+  file only if the target does not already exist inside the container
+  (`if [ ! -e TARGET ]; then ... fi`). Default remains `true`.
+  Useful for seed configs that must not clobber user changes.
+
+## [0.6.19] - 2026-11-28
+
+### Fixed
+
+- **Repeated warning noise.** “no trusted keys configured” and the
+  “server config points to …, using defaults” warning now print once per
+  process instead of once per index/package/bundle source.
+- **Nested bundles are rejected explicitly** with a clear error instead of
+  a TOML/`load_spec` failure (`bundle build`, `bundle check`, `repo add`).
+
 ## [0.6.18] - 2026-11-28
 
 ### Fixed

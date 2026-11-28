@@ -348,6 +348,9 @@ pub struct FileRef {
     pub mode: Option<u32>,
     #[serde(default)]
     pub scope: Option<String>,
+    /// If false, do not overwrite an existing target inside the container.
+    #[serde(default)]
+    pub overwrite: Option<bool>,
 }
 
 impl FileRef {
@@ -404,6 +407,7 @@ pub struct ResolvedFile {
     pub source: String,
     pub scopes: Vec<FileScope>,
     pub component: String,
+    pub overwrite: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

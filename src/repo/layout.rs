@@ -215,13 +215,24 @@ impl RepoRoot {
         match crate::repo::config::find_server_config_with_legacy(None, Some(root))? {
             Some((sc_path, sc)) => {
                 if norm_path(&sc.repo.root) != norm_path(root) {
-                    eprintln!(
-                        "warning: server config {} points to {}, not {}; \
-                         using defaults",
-                        sc_path.display(),
-                        sc.repo.root.display(),
-                        root.display()
-                    );
+                    static WARNED: std::sync::OnceLock<
+                        std::sync::Mutex<std::collections::HashSet<String>>,
+                    > = std::sync::OnceLock::new();
+                    let key = format!("{}|{}", sc_path.display(), root.display());
+                    let first = WARNED
+                        .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+                        .lock()
+                        .map(|mut s| s.insert(key))
+                        .unwrap_or(true);
+                    if first {
+                        eprintln!(
+                            "warning: server config {} points to {}, not {}; \
+                             using defaults",
+                            sc_path.display(),
+                            sc.repo.root.display(),
+                            root.display()
+                        );
+                    }
                     return Ok(Self::with_default_config(root));
                 }
                 let signing_key_path = sc.signing.key.clone();
