@@ -178,6 +178,17 @@ pub(crate) fn source_repo_ref(src: &SourceSpec) -> Option<&str> {
     }
 }
 
+/// True if the TOML file is a `[bundle]` spec (not an app `[package]`).
+pub(crate) fn is_bundle_spec_file(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(v) = toml::from_str::<toml::Value>(&text) else {
+        return false;
+    };
+    v.get("bundle").is_some() && v.get("package").is_none()
+}
+
 /// Build (if needed) and return the SIF for a local spec path.
 fn resolve_local_spec(
     sp: &Path,
@@ -185,6 +196,13 @@ fn resolve_local_spec(
     label: &str,
     allow_build: bool,
 ) -> Result<ResolvedSource> {
+    if is_bundle_spec_file(sp) {
+        bail!(
+            "{label}: `{}` is a bundle; nested bundles are not supported \
+             (use a separate `appspec run` or publish it as a repo package)",
+            sp.display()
+        );
+    }
     let spec = crate::load_spec(sp)?;
     let sif = sp
         .parent()
@@ -531,6 +549,7 @@ pub fn resolve_file(
         source,
         scopes: fr.scopes(),
         component: component.to_string(),
+        overwrite: fr.overwrite.unwrap_or(true),
     })
 }
 
@@ -1371,6 +1390,7 @@ mod content_tests {
             content: None,
             mode: None,
             scope: None,
+            overwrite: None,
         };
         let r = resolve_file(&fr, "test", tmp.path(), "test").unwrap();
         assert_eq!(r.content, bytes, "binary content must not be altered");
@@ -1389,6 +1409,7 @@ mod content_tests {
             content: Some("hello, world\n".into()),
             mode: Some(0o600),
             scope: None,
+            overwrite: None,
         };
         let r = resolve_file(&fr, "test", tmp.path(), "test").unwrap();
         assert_eq!(r.content, b"hello, world\n");
@@ -1408,6 +1429,7 @@ mod content_tests {
             content: Some(String::new()), // ← было None
             mode: None,
             scope: None,
+            overwrite: None,
         };
         let r = resolve_file(&fr, "test", tmp.path(), "test").unwrap();
         assert!(r.content.is_empty());
@@ -1425,6 +1447,7 @@ mod content_tests {
             content: None,
             mode: None,
             scope: None,
+            overwrite: None,
         };
         let err = resolve_file(&fr, "test", tmp.path(), "test").unwrap_err();
         assert!(err.to_string().contains("ровно одно"), "unexpected: {err}");
@@ -1442,6 +1465,7 @@ mod content_tests {
             content: Some(body.into()),
             mode: Some(0o755),
             scope: None,
+            overwrite: None,
         };
         let r = resolve_file(&fr, "test", tmp.path(), "test").unwrap();
         assert_eq!(r.content, body.as_bytes());
@@ -1462,6 +1486,7 @@ mod content_tests {
             content: None,
             mode: None,
             scope: None,
+            overwrite: None,
         };
         let err = resolve_file(&fr, "test", tmp.path(), "test").unwrap_err();
         assert!(err.to_string().contains("файл не найден"));
@@ -1481,6 +1506,7 @@ mod content_tests {
             content: None,
             mode: None,
             scope: None,
+            overwrite: None,
         };
         let r = resolve_file(&fr, "test", tmp.path(), "test").unwrap();
         assert_eq!(r.content, b"abc\x00def\x00ghi");

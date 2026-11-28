@@ -50,6 +50,12 @@ fn manifest_from_local_spec(
     spec_path: &Path,
     root: &RepoRoot,
 ) -> Result<ManifestSource> {
+    if super::loader::is_bundle_spec_file(spec_path) {
+        bail!(
+            "{scope}: `{}` is a bundle; nested bundles are not supported",
+            spec_path.display()
+        );
+    }
     let spec = crate::load_spec(spec_path)
         .with_context(|| format!("{scope}: parsing {}", spec_path.display()))?;
     let pkg = normalize_name(&spec.package.name);

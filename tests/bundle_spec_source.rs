@@ -349,6 +349,40 @@ fn repo_entry_recovered_from_sif_labels() {
 }
 
 #[test]
+fn nested_bundle_is_rejected() {
+    let tmp = TempDir::new().unwrap();
+    write_local_spec(tmp.path(), "base.appspec");
+    fs::write(
+        tmp.path().join("inner.appspec"),
+        "[bundle]\nname = \"inner\"\n\n[bundle.base]\nspec = \"./base.appspec\"\nentry = \"exec /bin/sh\"\n",
+    )
+    .unwrap();
+    let outer = tmp.path().join("outer.appspec");
+    fs::write(
+        &outer,
+        r#"[bundle]
+name = "outer"
+
+[bundle.base]
+spec  = "./base.appspec"
+entry = "exec /bin/sh"
+
+[[components]]
+name = "inner"
+spec = "./inner.appspec"
+provide = "inner"
+"#,
+    )
+    .unwrap();
+
+    appspec()
+        .args(["bundle", "check", outer.to_str().unwrap()])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("nested bundles are not supported"));
+}
+
+#[test]
 fn bundle_component_macros_expand() {
     let tmp = TempDir::new().unwrap();
     write_local_spec(tmp.path(), "base.appspec");

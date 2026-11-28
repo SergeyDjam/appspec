@@ -74,6 +74,10 @@ provide = "git"
 `bundle.lock.toml` хранит канонический ref (`foo:1.2.3-1`) независимо от
 того, что было написано в `spec`.
 
+Вложенные bundle'ы не поддерживаются: `spec`/`sif` источника компонента
+должен указывать на app-спек/SIF, не на `[bundle]`. Для композиции используйте
+`appspec run` отдельного bundle или публикуйте его как repo-пакет.
+
 ### Макросы
 
 RPM-style макросы раскрываются и в bundle-спеке (0.6.10):
@@ -215,6 +219,7 @@ Codegen распознаёт podman-подобные компоненты по:
 | content | string | Inline содержимое |
 | mode | u32 | Права. Default 0o644 |
 | scope | string | base / sandbox / instance через запятую |
+| overwrite | bool | true; `false` не перезаписывает уже существующий target внутри контейнера |
 
 Файлы передаются через base64 внутри launcher-скрипта.
 

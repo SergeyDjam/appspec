@@ -666,9 +666,23 @@ fn emit_files_for(
             None => dq(&f.to),
         };
         let _ = writeln!(w, "mkdir -p \"$(dirname {})\" 2>/dev/null || true", t);
-        let _ = writeln!(w, "printf %s {} | base64 -d > {}", sh_quote(&encoded), t);
-        if f.mode != 0o644 {
-            let _ = writeln!(w, "chmod {:o} {} || true", f.mode, t);
+        if !f.overwrite {
+            let _ = writeln!(w, "if [ ! -e {} ]; then", t);
+            let _ = writeln!(
+                w,
+                "    printf %s {} | base64 -d > {}",
+                sh_quote(&encoded),
+                t
+            );
+            if f.mode != 0o644 {
+                let _ = writeln!(w, "    chmod {:o} {} || true", f.mode, t);
+            }
+            let _ = writeln!(w, "fi");
+        } else {
+            let _ = writeln!(w, "printf %s {} | base64 -d > {}", sh_quote(&encoded), t);
+            if f.mode != 0o644 {
+                let _ = writeln!(w, "chmod {:o} {} || true", f.mode, t);
+            }
         }
     }
     s
@@ -1356,6 +1370,7 @@ pub fn render_launcher(
                     source: "generated:podman-defaults".into(),
                     scopes: vec![FileScope::Instance],
                     component: c.name.clone(),
+                    overwrite: true,
                 });
             }
 
@@ -1369,6 +1384,7 @@ pub fn render_launcher(
                 source: "generated:podman-daemon-wrapper".into(),
                 scopes: vec![FileScope::Instance],
                 component: c.name.clone(),
+                overwrite: true,
             });
             effective_daemon = wrapper_path.to_string();
         }
@@ -2088,6 +2104,7 @@ bridge = "exec"
             source: "test".into(),
             scopes: vec![FileScope::Base],
             component: "t".into(),
+            overwrite: true,
         }];
         let sh = emit_files_for(&files, FileScope::Base, None, "test");
 
@@ -2116,6 +2133,7 @@ bridge = "exec"
             source: "test".into(),
             scopes: vec![FileScope::Sandbox],
             component: "t".into(),
+            overwrite: true,
         }];
         let sh = emit_files_for(&files, FileScope::Sandbox, Some("$SANDBOX_DIR"), "test");
         let b64 = sh
@@ -2132,6 +2150,25 @@ bridge = "exec"
         assert!(sh.contains("chmod 600"));
     }
 
+    #[test]
+    fn emit_files_for_overwrite_false_guards_existing_target() {
+        let files = vec![ResolvedFile {
+            to: "/etc/keep.conf".into(),
+            content: b"new".to_vec(),
+            mode: 0o644,
+            source: "test".into(),
+            scopes: vec![FileScope::Base],
+            component: "t".into(),
+            overwrite: false,
+        }];
+        let sh = emit_files_for(&files, FileScope::Base, None, "test");
+        assert!(
+            sh.contains("if [ ! -e \"/etc/keep.conf\" ]; then"),
+            "missing overwrite guard:\n{sh}"
+        );
+        assert!(sh.contains("printf %s "));
+    }
+
     /// `instance_storage_fp` должен работать на `&[u8]` (раньше — `.bytes()`
     /// на `String`). Два прогона на одних данных → одинаковый fp;
     /// изменение байта → другой fp.
@@ -2144,6 +2181,7 @@ bridge = "exec"
             source: "t".into(),
             scopes: vec![FileScope::Instance],
             component: "c".into(),
+            overwrite: true,
         };
         let b = ResolvedFile {
             content: vec![1, 2, 3, 5],

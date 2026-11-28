@@ -180,6 +180,16 @@ pub fn preflight(
 }
 
 fn check_local_spec(scope: &str, p: &Path, out: &mut Vec<Issue>) {
+    if loader::is_bundle_spec_file(p) {
+        out.push(Issue::error(
+            scope,
+            format!(
+                "`{}` is a bundle; nested bundles are not supported",
+                p.display()
+            ),
+        ));
+        return;
+    }
     match crate::load_spec(p) {
         Ok(spec) => {
             let sif = p.parent().unwrap_or(Path::new(".")).join(spec.sif_file());
