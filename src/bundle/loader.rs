@@ -898,6 +898,45 @@ fn prepare_as_archive(
     })
 }
 
+/// Remove prepared extension dirs/files that are not part of the current
+/// bundle (cache is per-bundle, so stale versions can be dropped safely).
+pub fn gc_extensions_cache(cache_dir: &Path, prepared: &[PreparedExtension]) {
+    let dir = cache_dir.join("extensions");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let mut keep: std::collections::HashSet<String> = prepared
+        .iter()
+        .filter_map(|p| p.path.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    for name in keep.clone() {
+        keep.insert(format!(".{name}.fingerprint"));
+    }
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if keep.contains(&name) || name == "extensions.json" {
+            continue;
+        }
+        let path = entry.path();
+        let ok = if path.is_dir() {
+            std::fs::remove_dir_all(&path).is_ok()
+        } else {
+            std::fs::remove_file(&path).is_ok()
+        };
+        if ok {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        crate::log(format!(
+            "bundle: extension cache gc: removed {} stale entr{}",
+            removed,
+            if removed == 1 { "y" } else { "ies" }
+        ));
+    }
+}
+
 pub fn reset_extensions_index(cache_dir: &Path) {
     let idx = cache_dir.join("extensions/extensions.json");
     if idx.is_file() {
@@ -1510,5 +1549,33 @@ mod content_tests {
         };
         let r = resolve_file(&fr, "test", tmp.path(), "test").unwrap();
         assert_eq!(r.content, b"abc\x00def\x00ghi");
+    }
+
+    #[test]
+    fn extension_cache_gc_keeps_current_and_removes_stale() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let ext = tmp.path().join("extensions");
+        std::fs::create_dir_all(ext.join("keep-1.0")).unwrap();
+        std::fs::write(ext.join("keep-1.0/package.json"), b"{}").unwrap();
+        std::fs::create_dir_all(ext.join("stale-0.9")).unwrap();
+        std::fs::create_dir_all(ext.join(".tmp-extract-123")).unwrap();
+        std::fs::write(ext.join("old.bin"), b"x").unwrap();
+
+        let prepared = PreparedExtension {
+            id: "keep".into(),
+            version: "1.0".into(),
+            path: ext.join("keep-1.0"),
+            kind: ExtensionKind::Vsix,
+            source: "test".into(),
+            dependencies: Vec::new(),
+            extension_pack: Vec::new(),
+            engines_vscode: None,
+            requires: Vec::new(),
+        };
+        gc_extensions_cache(tmp.path(), &[prepared]);
+        assert!(ext.join("keep-1.0").is_dir());
+        assert!(!ext.join("stale-0.9").exists());
+        assert!(!ext.join(".tmp-extract-123").exists());
+        assert!(!ext.join("old.bin").exists());
     }
 }

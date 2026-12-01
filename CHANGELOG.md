@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.20] - 2026-11-29
+
+### Added
+
+- **Extension cache GC on `bundle build`.** After resolving the current
+  extensions, `cache/extensions/` drops prepared dirs/files that are no
+  longer referenced (removed extensions, old versions, `.tmp-extract-*`,
+  stale URL/CID `.bin` payloads). The cache is per-bundle, so this is safe;
+  `extensions.json` is preserved until the existing reset step.
+
 ## [0.6.19] - 2026-11-28
 
 ### Added
@@ -13,8 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file only if the target does not already exist inside the container
   (`if [ ! -e TARGET ]; then ... fi`). Default remains `true`.
   Useful for seed configs that must not clobber user changes.
-
-## [0.6.19] - 2026-11-28
 
 ### Fixed
 
