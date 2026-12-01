@@ -400,6 +400,7 @@ pub fn build(a: BuildArgs) -> Result<i32> {
         return Ok(2);
     }
 
+    loader::gc_extensions_cache(&cache, &r.exts);
     loader::reset_extensions_index(&cache);
     let launcher = codegen::render_launcher(&file, &r.base, &r.comps, &r.exts, &r.files)?;
 
