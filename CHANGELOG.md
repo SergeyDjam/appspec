@@ -5,7 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.20] - 2026-11-29
+## [0.6.21] - 2026-12-05
+
+### Added
+
+- **Explicit mount mappings** for components:
+  ```toml
+  [[components.mounts]]
+  from = "./data"
+  to   = "/data"
+  ```
+  `from` follows the same host-source rules as string mounts (`PWD`, `HOME`,
+  absolute paths); `to` must be absolute. String entries
+  (`mounts = ["PWD", "/proc"]`) keep the old “host path → same path”
+  behaviour. Mapped mounts are emitted in bridge scripts (sandbox) and in
+  base/instance `--bind from:to` arguments.
+
+## [0.6.20] - 2026-12-01
 
 ### Added
 

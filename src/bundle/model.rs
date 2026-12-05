@@ -196,6 +196,48 @@ impl BinSpec {
     }
 }
 
+/// One `mounts` entry: either a simple string (host path → same path) or
+/// a table with an explicit target (`[[components.mounts]] from/to`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum MountSpec {
+    Simple(String),
+    Mapped(MountTable),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MountTable {
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub ro: Option<bool>,
+}
+
+impl MountSpec {
+    pub fn from(&self) -> &str {
+        match self {
+            MountSpec::Simple(s) => s,
+            MountSpec::Mapped(m) => &m.from,
+        }
+    }
+    pub fn to(&self) -> String {
+        match self {
+            MountSpec::Simple(s) => s.clone(),
+            MountSpec::Mapped(m) => m.to.clone(),
+        }
+    }
+    pub fn is_mapped(&self) -> bool {
+        matches!(self, MountSpec::Mapped(_))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MountBinding {
+    pub from: String,
+    pub to: String,
+    pub mapped: bool,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Component {
     pub name: String,
@@ -220,7 +262,7 @@ pub struct Component {
     pub bins: Vec<BinSpec>,
 
     #[serde(default)]
-    pub mounts: Vec<String>,
+    pub mounts: Vec<MountSpec>,
     #[serde(default)]
     pub forward: Vec<String>,
     #[serde(default)]
@@ -293,12 +335,32 @@ impl Component {
     pub fn state_dir(&self) -> Option<&str> {
         self.state_dir.as_deref()
     }
-    pub fn mounts(&self) -> Vec<String> {
+    pub fn mount_specs(&self) -> Vec<MountSpec> {
         if self.mounts.is_empty() {
-            vec!["PWD".into(), "HOME".into()]
+            vec![
+                MountSpec::Simple("PWD".into()),
+                MountSpec::Simple("HOME".into()),
+            ]
         } else {
             self.mounts.clone()
         }
+    }
+    /// Host sources (used for preflight checks and device detection).
+    pub fn mounts(&self) -> Vec<String> {
+        self.mount_specs()
+            .iter()
+            .map(|m| m.from().to_string())
+            .collect()
+    }
+    pub fn mount_bindings(&self) -> Vec<MountBinding> {
+        self.mount_specs()
+            .iter()
+            .map(|m| MountBinding {
+                from: m.from().to_string(),
+                to: m.to(),
+                mapped: m.is_mapped(),
+            })
+            .collect()
     }
     pub fn forward(&self) -> Vec<String> {
         if self.forward.is_empty() {

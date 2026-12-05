@@ -168,28 +168,36 @@ fn emit_bridge(
         return s;
     }
 
-    let mut mounts = c.mounts();
+    let mut mounts = c.mount_bindings();
     if force_pwd_home {
-        if !mounts.iter().any(|m| m == "PWD") {
-            mounts.push("PWD".into());
+        if !mounts.iter().any(|m| m.from == "PWD") {
+            mounts.push(crate::bundle::model::MountBinding {
+                from: "PWD".into(),
+                to: "PWD".into(),
+                mapped: false,
+            });
         }
-        if !mounts.iter().any(|m| m == "HOME") {
-            mounts.push("HOME".into());
+        if !mounts.iter().any(|m| m.from == "HOME") {
+            mounts.push(crate::bundle::model::MountBinding {
+                from: "HOME".into(),
+                to: "HOME".into(),
+                mapped: false,
+            });
         }
     }
     // HOME биндим раньше PWD: иначе bind HOME поверх родителя может
     // скрыть уже смонтированный рабочий каталог.
-    let mut ordered: Vec<String> = Vec::with_capacity(mounts.len());
-    if mounts.iter().any(|m| m == "HOME") {
-        ordered.push("HOME".into());
+    let mut ordered: Vec<crate::bundle::model::MountBinding> = Vec::with_capacity(mounts.len());
+    if let Some(m) = mounts.iter().find(|m| m.from == "HOME") {
+        ordered.push(m.clone());
     }
     for m in &mounts {
-        if m != "HOME" && m != "PWD" {
+        if m.from != "HOME" && m.from != "PWD" {
             ordered.push(m.clone());
         }
     }
-    if mounts.iter().any(|m| m == "PWD") {
-        ordered.push("PWD".into());
+    if let Some(m) = mounts.iter().find(|m| m.from == "PWD") {
+        ordered.push(m.clone());
     }
     let mounts = ordered;
 
@@ -432,8 +440,43 @@ fn emit_bridge(
         let _ = writeln!(w);
     }
 
-    for m in &mounts {
-        match m.as_str() {
+    let mount_sources: Vec<String> = mounts.iter().map(|m| m.from.clone()).collect();
+    for b in &mounts {
+        if b.mapped {
+            let src = match b.from.as_str() {
+                "PWD" => "\"$PWD_REAL\"".to_string(),
+                "HOME" => "\"$HOME_REAL\"".to_string(),
+                "SSH_AUTH_SOCK" => "\"$SSH_AUTH_SOCK\"".to_string(),
+                other => sh_quote(other),
+            };
+            let dst = sh_quote(&b.to);
+            let _ = writeln!(w, "if [ -e {src} ]; then");
+            let _ = writeln!(w, "    if [ -d {src} ]; then");
+            let _ = writeln!(w, "        mkdir -p \"$SANDBOX\"{dst} 2>/dev/null || true");
+            let _ = writeln!(w, "    else");
+            let _ = writeln!(
+                w,
+                "        mkdir -p \"$SANDBOX$(dirname {dst})\" 2>/dev/null || true"
+            );
+            let _ = writeln!(
+                w,
+                "        [ -e \"$SANDBOX\"{dst} ] || ( : > \"$SANDBOX\"{dst} ) 2>/dev/null || true"
+            );
+            let _ = writeln!(w, "    fi");
+            let _ = writeln!(
+                w,
+                "    mount_bind {src} \"$SANDBOX\"{dst} 2>/dev/null || \\"
+            );
+            let _ = writeln!(
+                w,
+                "        echo \"bridge[{name}]: WARN: {to} не смонтирован\" >&2",
+                name = c.name,
+                to = b.to
+            );
+            let _ = writeln!(w, "fi");
+            continue;
+        }
+        match b.from.as_str() {
             "PWD" => {
                 // Если PWD не примонтировался, chroot бесполезен: команда
                 // не найдёт относительные файлы проекта. Лучше явно
@@ -502,7 +545,7 @@ fn emit_bridge(
                 let _ = writeln!(w, "fi");
             }
             abs if abs.starts_with('/') => {
-                if covered_by_mount(&mounts, abs) {
+                if covered_by_mount(&mount_sources, abs) {
                     continue;
                 }
                 let _ = writeln!(w, "if [ -b \"{abs}\" ] || [ -c \"{abs}\" ]; then");
@@ -909,22 +952,24 @@ fn emit_instance_start(
         let _ = writeln!(w, "    set -- \"$@\" --contain");
     }
 
-    let mounts = c.mounts();
-    for m in &mounts {
-        if !m.starts_with('/') {
+    let mounts = c.mount_bindings();
+    let mount_sources: Vec<String> = mounts.iter().map(|m| m.from.clone()).collect();
+    for b in &mounts {
+        if !b.from.starts_with('/') {
             continue;
         }
         // Apptainer уже пробрасывает эти файлы.
-        if m == "/etc/resolv.conf" || m == "/etc/hosts" {
+        if b.from == "/etc/resolv.conf" || b.from == "/etc/hosts" {
             continue;
         }
-        if covered_by_mount(&mounts, m) {
+        if covered_by_mount(&mount_sources, &b.from) {
             continue;
         }
         let _ = writeln!(
             w,
-            "    [ -e \"{m}\" ] && set -- \"$@\" --bind \"{m}:{m}\" || true",
-            m = m
+            "    [ -e \"{from}\" ] && set -- \"$@\" --bind \"{from}:{to}\" || true",
+            from = b.from,
+            to = b.to
         );
     }
 
@@ -1205,36 +1250,40 @@ pub fn render_launcher(
             sb_var = sb_var,
             name = c.name
         ));
-        for m in c.mounts() {
-            if !m.starts_with('/') {
+        for b in c.mount_bindings() {
+            if !b.from.starts_with('/') {
                 continue;
             }
             // Apptainer уже пробрасывает эти файлы в base/instance.
-            if m == "/etc/resolv.conf" || m == "/etc/hosts" {
+            if b.from == "/etc/resolv.conf" || b.from == "/etc/hosts" {
                 continue;
             }
-            if is_instance_path(&m) {
+            if is_instance_path(&b.to) {
                 continue;
             }
-            let q = sh_quote(&m);
-            if m == "/dev/kvm" {
+            let q = sh_quote(&b.from);
+            let qt = sh_quote(&b.to);
+            if b.from == "/dev/kvm" {
                 sandbox_bind_lines.push(format!(
                     "{{ [ -z \"${{APPSPEC_DISABLE_KVM:-}}\" ] && \
                      {{ [ -c {q} ] || [ -b {q} ]; }}; }} && \
-                     BINDS=\"$BINDS --bind {q}:{q}\" || true",
-                    q = q
+                     BINDS=\"$BINDS --bind {q}:{qt}\" || true",
+                    q = q,
+                    qt = qt
                 ));
-            } else if m.starts_with("/dev/") {
+            } else if b.from.starts_with("/dev/") {
                 sandbox_bind_lines.push(format!(
                     "{{ [ -c {q} ] || [ -b {q} ]; }} && \
-                     BINDS=\"$BINDS --bind {q}:{q}\" || true",
-                    q = q
+                     BINDS=\"$BINDS --bind {q}:{qt}\" || true",
+                    q = q,
+                    qt = qt
                 ));
             } else {
                 sandbox_bind_lines.push(format!(
                     "[ -e {q} ] && [ ! -d {q} ] && \
-                     BINDS=\"$BINDS --bind {q}:{q}\" || true",
-                    q = q
+                     BINDS=\"$BINDS --bind {q}:{qt}\" || true",
+                    q = q,
+                    qt = qt
                 ));
             }
         }
@@ -2192,5 +2241,33 @@ bridge = "exec"
         let fp_b = instance_storage_fp(std::slice::from_ref(&b));
         assert_eq!(fp_a1, fp_a2);
         assert_ne!(fp_a1, fp_b);
+    }
+
+    #[test]
+    fn mapped_mount_binds_source_to_target() {
+        let c: Component = toml::from_str(
+            r#"
+name = "tools"
+sif = "./tools.sif"
+
+[[mounts]]
+from = "./data"
+to = "/data"
+"#,
+        )
+        .expect("component");
+        assert_eq!(c.mounts(), vec!["./data"]);
+        let sh = emit_bridge(
+            &c,
+            "/opt/utils/tools",
+            "/usr/bin/tools",
+            "/usr/local/bin/tools",
+            &[] as &[String],
+            true,
+        );
+        assert!(
+            sh.contains("mount_bind ./data \"$SANDBOX\"/data"),
+            "mapped mount missing:\n{sh}"
+        );
     }
 }
