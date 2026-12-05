@@ -53,6 +53,20 @@ pub fn load_bundle(path: &Path) -> Result<BundleFile> {
         for f in &c.files {
             f.validate(&format!("component `{}`", c.name))?;
         }
+        for m in &c.mounts {
+            if let MountSpec::Mapped(mt) = m {
+                if mt.from.is_empty() {
+                    bail!("component `{}`: mounts.from пустой", c.name);
+                }
+                if !mt.to.starts_with('/') {
+                    bail!(
+                        "component `{}`: mounts.to должен быть абсолютным: {}",
+                        c.name,
+                        mt.to
+                    );
+                }
+            }
+        }
         match c.mode() {
             ComponentMode::Chroot => {
                 if let Some(b) = &c.bridge {

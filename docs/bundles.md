@@ -97,7 +97,7 @@ RPM-style макросы раскрываются и в bundle-спеке (0.6.1
 | mount | path | /opt/utils/NAME | Куда монтировать sandbox |
 | binary | path | /usr/bin/NAME | Бинарь внутри sandbox |
 | target | path | /usr/local/bin/NAME | Куда положить bridge-скрипт |
-| mounts | [string] | PWD, HOME | Что пробрасывать внутрь chroot |
+| mounts | [string \| table] | PWD, HOME | Что пробрасывать внутрь chroot. Строка — host-path в тот же путь; таблица `{ from, to }` — явный target (0.6.21) |
 | bins | [string \| table] | [] | Дополнительные бинари компонента, пробрасываемые в base через bridge (`/usr/bin/NAME` → `/usr/local/bin/NAME`; таблица `{ name, path, target }`) |
 | forward | [string] | TERM, LANG, LC_ALL | Какие env пробрасывать |
 | env | map | пусто | Env для sandbox или instance |
@@ -368,3 +368,19 @@ pull зависимостей) и `appspec run <bundle-name>`: манифест 
 `[runtime].setup` → `[bundle.base].entry` продолжает работать (0.6.12). С 0.6.5 `repo export-oci` и
 `repo pull --from oci://` поддерживают bundle (агрегированный JSON:
 spec + manifest); `repo ls|show|check|gc` понимают `kind = "bundle"`.
+
+## Явные mount-маппинги (0.6.21)
+
+```toml
+[[components.mounts]]
+from = "./project-data"
+to   = "/data"
+
+[[components.mounts]]
+from = "HOME"
+to   = "/home/me"
+```
+
+Строки в `mounts` по-прежнему монтируют host-path в тот же путь. Таблицы
+добавляют явный `to` (обязателен, абсолютный); `from` понимает `PWD`,
+`HOME` и абсолютные пути.
