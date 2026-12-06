@@ -48,7 +48,7 @@ pub enum RepoCommand {
     Check(commands::CheckArgs),
     /// Удалить unreferenced blob'ы
     Gc(commands::GcArgs),
-    /// Поиск по метаданным
+    /// Поиск по метаданным (deprecated: use `appspec search`)
     Search(commands::SearchArgs),
     /// HTTP-сервер репозитория (read + push)
     Serve(commands::ServeArgs),

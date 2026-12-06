@@ -107,7 +107,7 @@ appspec repo init [PATH] [--name NAME] [--description TEXT] [--token NAME]
 | `repo reindex` | Пересобрать index.json из packages/ (идемпотентно) |
 | `repo check [--deep]` | Проверить целостность (sha256 blob'ов, spec) |
 | `repo gc [--dry-run] [--keep N]` | Удалить unreferenced blob'ы |
-| `repo search [Q] [--license L] [--arch A] [--vendor V] [--requires P]` | Поиск |
+| `search [Q] [--license L] [--arch A] [--vendor V] [--requires P]` | Поиск (`repo search` — deprecated alias) |
 
 `repo add` идемпотентен по ключу `(name, version, release, epoch, arch)`.
 `--release-suffix N` даёт `release = "<original>.N"` (например `1.2`).
@@ -609,3 +609,15 @@ appspec run foo:2.2.0 \
     --from ipns://k51… \
     --trusted-key pub.txt
 ```
+
+## Поиск пакетов
+
+```sh
+appspec search demo
+appspec search demo:11.0     # все релизы 11.0
+appspec search demo:11       # все 11.x
+appspec search demo:11.0-1   # точный ключ
+```
+
+`demo` сначала ищет точное имя пакета, иначе — подстроку в имени/описании.
+`repo search` оставлен как deprecated alias.

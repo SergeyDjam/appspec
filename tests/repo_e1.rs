@@ -372,6 +372,28 @@ fn ls_and_search_find_package() {
         .assert()
         .success()
         .stdout(predicate::str::contains("demo"));
+
+    // New top-level `appspec search` + package/version query semantics.
+    f.cmd()
+        .args(["search", "demo", "--root", root])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("0.0.1-1"));
+    f.cmd()
+        .args(["search", "demo:0.0.1", "--root", root])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("0.0.1-1"));
+    f.cmd()
+        .args(["search", "demo:0", "--root", root])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("0.0.1-1"));
+    f.cmd()
+        .args(["search", "demo:9", "--root", root])
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty());
 }
 
 #[test]

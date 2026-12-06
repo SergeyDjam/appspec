@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.28] - 2026-12-06
+
+### Added
+
+- **Top-level `appspec search [QUERY]`** (also filters `--license`,
+  `--arch`, `--vendor`, `--requires`, `--spec-sha256`, `--json`, `--limit`).
+  `repo search` stays as a deprecated alias.
+- **Package-aware search queries:**
+  - `demo` → exact package name (falls back to free-text name/summary
+    substring when no such package exists);
+  - `demo:11` → all `11.x` versions;
+  - `demo:11.0` → all releases of version `11.0` (prefix if no exact);
+  - `demo:11.0-1` → exact version-release key.
+
+## [0.6.27] - 2026-12-06
+
+### Fixed
+
+- **Auto-pull now works when `$APPSPEC_REPO` is set to a remote URL or
+  profile.** 0.6.26 skipped auto-pull whenever the env var existed, which
+  is the normal client setup (`APPSPEC_REPO=ipns://…`). Now only an
+  explicit `--repo` disables it; a local `$APPSPEC_REPO` path/profile
+  naturally yields no remote sources and is a no-op.
+
+## [0.6.26] - 2026-12-06
+
+### Added
+
+- **`bundle build` auto-pulls missing local-spec packages from the default
+  client profile.** For each local `spec = "./x.appspec"` whose SIF is not
+  built and whose package is absent from the local repo, the package is
+  pulled from the profile sources (ipns/url/path) before resolution, then
+  the repo SIF is used. Runs only when neither `--repo` nor
+  `$APPSPEC_REPO` is set; pull failures are warnings and fall back to the
+  local build. This removes the manual `repo pull` before building bundles
+  on client machines.
+
 ## [0.6.25] - 2026-12-06
 
 ### Fixed
