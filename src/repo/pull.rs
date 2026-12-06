@@ -432,11 +432,26 @@ fn pull_blob_from_ipfs(
         return Ok(());
     }
 
+    let meta = build_meta(name, v);
     if opts.spec_only {
-        bail!("--spec-only с IPFS не реализовано в v1; используйте HTTP или PATH");
+        let tmp = std::env::temp_dir().join(format!(
+            "appspec-spec-only-{}-{}.sif",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        atomic_write(&tmp, &blob_bytes)?;
+        let spec = spec_bytes_from_sif(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        let spec = spec?;
+        write_version(local_root, name, ver, &spec, &meta, None)?;
+        let _ = super::index_build::rebuild_all(local_root);
+        println!("pulled spec: {}:{} (cid {})", name, ver, cid);
+        return Ok(());
     }
 
-    let meta = build_meta(name, v);
     write_version(local_root, name, ver, b"", &meta, Some(&blob_bytes))?;
 
     let spec_path = local_root
@@ -486,6 +501,19 @@ fn write_version(
         atomic_write(&blob_path, b)?;
     }
     Ok(())
+}
+
+/// Recover the original `.appspec` from SIF labels (needs apptainer).
+fn spec_bytes_from_sif(sif: &Path) -> Result<Vec<u8>> {
+    let labels = super::inspect::inspect(sif)
+        .with_context(|| format!("inspecting {} to recover spec", sif.display()))?;
+    let b64 = labels
+        .get("org.appspec.spec.content.base64")
+        .ok_or_else(|| anyhow!("SIF has no org.appspec.spec.content.base64 label"))?;
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .context("decoding SIF spec label")
 }
 
 fn build_meta(name: &str, v: &IndexVersion) -> MetaV1 {
@@ -956,12 +984,27 @@ fn pull_from_oci(
 
     let meta = build_meta(name, v);
 
-    if opts.spec_only {
-        bail!("--spec-only с oci:// не реализовано: spec.appspec не публикуется как artifact в v1");
-    }
-
-    // 2. SIF
+    // 2. SIF (нужен и для --spec-only: спек восстанавливается из лейблов)
     let blob_bytes = super::oci::fetch_sif_from_oci(&registry_base, name, ver, &v.sif_sha256)?;
+
+    if opts.spec_only {
+        let tmp = std::env::temp_dir().join(format!(
+            "appspec-spec-only-oci-{}-{}.sif",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        atomic_write(&tmp, &blob_bytes)?;
+        let spec = spec_bytes_from_sif(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        let spec = spec?;
+        write_version(local_root, name, ver, &spec, &meta, None)?;
+        let _ = super::index_build::rebuild_all(local_root);
+        println!("pulled spec: {}:{} (oci {})", name, ver, url);
+        return Ok(());
+    }
 
     if let Some(out) = &opts.sif_out {
         if let Some(p) = out.parent() {

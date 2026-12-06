@@ -347,7 +347,7 @@ spec_sha256 = "a1b2c3…"
 - Chunked/keep-alive/HTTP2 не поддерживаются.
 - Multi-arch: `name:ver-release` без `--arch` при коллизии — ошибка
   `ambiguous` (в v2 — `versions[ver][arch]`).
-- Resumable upload / `pull --spec-only` через IPFS — не в v1.
+- Resumable upload — не в v1. `pull --spec-only` через IPFS/OCI работает с 0.6.22 (спек восстанавливается из лейблов SIF, нужен `apptainer`).
 - Федерация индексов (мерж нескольких) — не в v1.
 
 ## Тесты

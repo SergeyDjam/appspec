@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.23] - 2026-12-06
+
+### Fixed
+
+- **AppImage template now ships GUI data files.** The scratch SIF was
+  copying libraries but not `/etc/fonts` + `/usr/share/fonts`, GLib
+  schemas, MIME data, X11 xkb or GIO/gdk-pixbuf modules. Electron apps
+  (Joplin, etc.) crashed with `Fontconfig error: Cannot load default config
+  file` / SIGTRAP. These directories are now copied from the builder when
+  present. Rebuild the affected spec after upgrading.
+
+## [0.6.22] - 2026-12-05
+
+### Added
+
+- **`repo pull --spec-only` works with IPFS and OCI.** The SIF is fetched,
+  the original spec is recovered from its labels
+  (`org.appspec.spec.content.base64`) via `apptainer inspect`, and only
+  `spec.appspec` + `meta.json` are written (no SIF blob). Requires
+  `apptainer` in `PATH`/`$APPSPEC_APPTAINER`.
+
 ## [0.6.21] - 2026-12-05
 
 ### Added
