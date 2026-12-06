@@ -99,14 +99,28 @@ fn print_issues(issues: &[validate::Issue]) {
     }
 }
 
+/// Local repository path from the default client profile, if it is a path.
+/// Remote profiles (url/ipns/ipfs) cannot be used by `bundle build` directly.
+fn client_default_repo_path() -> Option<PathBuf> {
+    let (_, cc) = crate::repo::config::find_client_config(None).ok()?;
+    let name = cc.default.as_ref()?;
+    let profile = cc.profile(name)?;
+    let path = profile.source.path.as_ref()?;
+    Some(crate::repo::config::expand_user_path(path))
+}
+
 fn open_repo_root(a: Option<PathBuf>) -> Result<crate::repo::layout::RepoRoot> {
-    let root_path = a
-        .or_else(|| {
-            std::env::var_os("APPSPEC_REPO")
-                .map(PathBuf::from)
-                .filter(|p| !p.as_os_str().is_empty())
-        })
-        .unwrap_or_else(crate::repo::default_root);
+    // Client-side operation: never use `repo-server.toml` here — the client
+    // machine may not be the server. Precedence: --repo, $APPSPEC_REPO
+    // (path/profile, handled by default_root), client default profile path,
+    // then the usual XDG local cache.
+    let root_path = if let Some(p) = a {
+        p
+    } else if std::env::var_os("APPSPEC_REPO").is_some_and(|v| !v.is_empty()) {
+        crate::repo::default_root()
+    } else {
+        client_default_repo_path().unwrap_or_else(crate::repo::default_root)
+    };
     crate::repo::layout::RepoRoot::open(&root_path)
         .with_context(|| format!("opening repository at {}", root_path.display()))
 }
@@ -283,6 +297,13 @@ fn source_may_need_repo(src: &model::SourceSpec) -> bool {
         || src.repo.is_some()
 }
 
+fn source_is_local(src: &model::SourceSpec) -> bool {
+    matches!(
+        src.spec.as_deref().map(loader::classify_spec_source),
+        Some(loader::SpecSource::LocalPath(_))
+    )
+}
+
 fn open_repo_root_for(
     file: &model::BundleFile,
     a: Option<PathBuf>,
@@ -298,18 +319,14 @@ fn open_repo_root_for(
     if needs_repo || explicit {
         return Ok(Some(open_repo_root(a.clone())?));
     }
-    if may_need_repo {
-        // `foo.appspec` may fall back to `foo:latest`. Use an existing default
-        // repo, but do not fail when it is absent: local files still work.
-        let candidate = a
-            .or_else(|| {
-                std::env::var_os("APPSPEC_REPO")
-                    .map(PathBuf::from)
-                    .filter(|p| !p.as_os_str().is_empty())
-            })
-            .unwrap_or_else(crate::repo::default_root);
-        if candidate.join("index.json").is_file() {
-            return Ok(Some(open_repo_root(Some(candidate))?));
+    let has_local = source_is_local(&file.bundle.base.source)
+        || file.components.iter().any(|c| source_is_local(&c.source));
+    if may_need_repo || has_local {
+        // Ambiguous/local specs may prefer an already published repo package
+        // over rebuilding a local SIF. Probe the configured/default repo but
+        // do not fail when it is absent: local files still work.
+        if let Ok(root) = open_repo_root(None) {
+            return Ok(Some(root));
         }
     }
     Ok(None)

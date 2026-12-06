@@ -349,6 +349,30 @@ fn repo_entry_recovered_from_sif_labels() {
 }
 
 #[test]
+fn local_spec_prefers_existing_repo_package() {
+    let (_tmp_repo, repo_path) = make_repo_with_foo();
+    let tmp = TempDir::new().unwrap();
+    fs::write(
+        tmp.path().join("foo.appspec"),
+        "[package]\nname = \"foo\"\nversion = \"1.0\"\n\n[build]\nbase = \"alpine:3.21\"\ntemplate = \"alpine\"\n\n[runtime]\nsif_file = \"foo.sif\"\n",
+    )
+    .unwrap();
+    let bundle = write_bundle(tmp.path(), "./foo.appspec");
+    appspec()
+        .args([
+            "bundle",
+            "build",
+            bundle.to_str().unwrap(),
+            "--repo",
+            repo_path.to_str().unwrap(),
+            "--allow-unsigned",
+            "--no-build",
+        ])
+        .assert()
+        .success();
+}
+
+#[test]
 fn nested_bundle_is_rejected() {
     let tmp = TempDir::new().unwrap();
     write_local_spec(tmp.path(), "base.appspec");
