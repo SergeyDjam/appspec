@@ -217,6 +217,21 @@ RUN set -eu ; \
     printf 'passwd: files\ngroup: files\nhosts: files dns\n' > /bundle/etc/nsswitch.conf ; \
     printf 'root:x:0:0:root:/root:/bin/sh\n' > /bundle/etc/passwd ; \
     printf 'root:x:0:\n' > /bundle/etc/group ; \
+    if [ -d /etc/fonts ]; then \
+        mkdir -p /bundle/etc/fonts ; \
+        cp -a /etc/fonts/. /bundle/etc/fonts/ ; \
+    fi ; \
+    if [ -d /usr/share/fonts ]; then \
+        mkdir -p /bundle/usr/share/fonts ; \
+        cp -a /usr/share/fonts/. /bundle/usr/share/fonts/ ; \
+    fi ; \
+    for d in /usr/share/glib-2.0/schemas /usr/share/mime /usr/share/X11/xkb \
+             /usr/lib/x86_64-linux-gnu/gio/modules \
+             /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0 ; do \
+        [ -d "$d" ] || continue ; \
+        mkdir -p "/bundle$d" ; \
+        cp -a "$d/." "/bundle$d/" 2>/dev/null || true ; \
+    done ; \
     if [ -f /etc/ssl/certs/ca-certificates.crt ]; then \
         mkdir -p /bundle/etc/ssl/certs ; \
         cp -a /etc/ssl/certs/ca-certificates.crt /bundle/etc/ssl/certs/ ; \
