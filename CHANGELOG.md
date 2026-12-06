@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.25] - 2026-12-06
+
+### Fixed
+
+- **Bundle commands use the client config, not `repo-server.toml`.** They
+  are client-side operations and must work on machines without a server.
+  Repository resolution order is now:
+  1. `--repo PATH`;
+  2. `$APPSPEC_REPO` (path, URL or profile name — URLs fall back to the
+     local XDG cache);
+  3. local `source.path` of the default client profile (`repos.toml`);
+  4. `$XDG_DATA_HOME/appspec/repo` / `~/.local/share/appspec/repo`.
+  Remote profiles (url/ipns) are not used directly by `bundle build`; pull
+  packages first (`appspec repo pull …` / `appspec run …`), then build.
+  The 0.6.24 note about `repo-server.toml` was wrong.
+
+## [0.6.24] - 2026-12-06
+
+### Fixed
+
+- **Bundle prefers an already built repo package over rebuilding a local
+  spec.** If a local `spec = "./foo.appspec"` has no SIF yet but the same
+  `name:version` exists in the configured repository (including
+  `[repo].root` from `repo-server.toml`), the repo SIF is used and a log
+  line says so. A local SIF, when present, still wins. This avoids
+  Buildah/Docker pulls and full rebuilds of bases/components that are
+  already published.
+- Bundle commands now resolve the repository through `repo-server.toml`
+  (the same `[repo].root` as `repo` subcommands) when neither `--repo` nor
+  `$APPSPEC_REPO` is set.
+
 ## [0.6.23] - 2026-12-06
 
 ### Fixed

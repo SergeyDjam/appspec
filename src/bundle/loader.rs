@@ -203,6 +203,32 @@ pub(crate) fn is_bundle_spec_file(path: &Path) -> bool {
     v.get("bundle").is_some() && v.get("package").is_none()
 }
 
+/// If a local spec has no SIF yet but the same package exists in the repo,
+/// return its canonical repo ref. The local SIF, when present, always wins.
+fn local_spec_repo_ref(sp: &Path, root: &crate::repo::layout::RepoRoot) -> Option<String> {
+    let spec = crate::load_spec(sp).ok()?;
+    let sif = sp
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(spec.sif_file());
+    if sif.is_file() {
+        return None;
+    }
+    let name = spec.package.name.to_ascii_lowercase();
+    let ver_spec = match &spec.package.release {
+        Some(r) => format!("{}-{}", spec.package.version, r),
+        None => spec.package.version.clone(),
+    };
+    let text = std::fs::read_to_string(root.index_path()).ok()?;
+    let index: crate::repo::meta::IndexV1 = serde_json::from_str(&text).ok()?;
+    let (ver_key, v) =
+        crate::repo::run_package::pick_version(&index, &name, Some(&ver_spec)).ok()?;
+    if !crate::repo::util::blob_path(&root.path, &v.sif_sha256).is_file() {
+        return None;
+    }
+    Some(format!("{name}:{ver_key}"))
+}
+
 /// Build (if needed) and return the SIF for a local spec path.
 fn resolve_local_spec(
     sp: &Path,
@@ -293,11 +319,29 @@ pub fn resolve_source(
                 if !sp.is_file() {
                     bail!("{label}: spec not found: {}", sp.display());
                 }
+                if let Some(rt) = root {
+                    if let Some(r) = local_spec_repo_ref(&sp, rt) {
+                        crate::log(format!(
+                            "bundle: `{}`: SIF не собран, использую repo-пакет `{}`",
+                            s, r
+                        ));
+                        return resolve_repo_source(&r, label, rt, trusted, allow_unsigned);
+                    }
+                }
                 return resolve_local_spec(&sp, s, label, allow_build);
             }
             SpecSource::Ambiguous(_) => {
                 let sp = resolve_relative(s, base_dir);
                 if sp.is_file() {
+                    if let Some(rt) = root {
+                        if let Some(r) = local_spec_repo_ref(&sp, rt) {
+                            crate::log(format!(
+                                "bundle: `{}`: SIF не собран, использую repo-пакет `{}`",
+                                s, r
+                            ));
+                            return resolve_repo_source(&r, label, rt, trusted, allow_unsigned);
+                        }
+                    }
                     return resolve_local_spec(&sp, s, label, allow_build);
                 }
                 let pkg = s.strip_suffix(".appspec").unwrap_or(s);
