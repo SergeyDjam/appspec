@@ -44,6 +44,7 @@ const TPL_DF_DEB_LDD: &str = include_str!("../templates/Dockerfile.deb-ldd.j2");
 const TPL_DF_QT_STATIC: &str = include_str!("../templates/Dockerfile.qt-static.j2");
 const TPL_DF_APPIMAGE: &str = include_str!("../templates/Dockerfile.appimage.j2");
 const TPL_DF_RPM_LDD: &str = include_str!("../templates/Dockerfile.rpm-ldd.j2");
+const TPL_DF_ELECTRON: &str = include_str!("../templates/Dockerfile.electron.j2");
 
 fn builtin_dockerfile(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -61,6 +62,7 @@ fn builtin_dockerfile(name: &str) -> Option<&'static str> {
         "qt-static" | "qt" => TPL_DF_QT_STATIC,
         "appimage" => TPL_DF_APPIMAGE,
         "rpm-ldd" => TPL_DF_RPM_LDD,
+        "electron" | "electron-deb" => TPL_DF_ELECTRON,
         _ => return None,
     })
 }
@@ -684,13 +686,25 @@ fn substitute(t: &str, spec: &Spec) -> String {
         .replace("{arch}", &spec.build.arch)
 }
 
-fn heredoc_tag() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let n = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    format!("APPSPEC_SETUP_{n:x}")
+fn heredoc_tag(spec: &Spec) -> String {
+    // Deterministic on purpose: `appspec run` re-renders the launcher and
+    // writes only when content changes. A time/random tag would make every
+    // run look different and rewrite the file (and defeat mtime checks).
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(spec.package.name.as_bytes());
+    h.update(b"\0");
+    h.update(spec.package.version.as_bytes());
+    h.update(b"\0");
+    if let Some(s) = &spec.runtime.setup {
+        h.update(s.as_bytes());
+    }
+    h.update(b"\0");
+    if let Some(e) = &spec.runtime.entry {
+        h.update(e.as_bytes());
+    }
+    let digest = format!("{:x}", h.finalize());
+    format!("APPSPEC_SETUP_{}", &digest[..16])
 }
 
 // ===========================================================================
@@ -874,7 +888,7 @@ fn render_launcher_impl(spec: &Spec, spec_dir: &Path, sif_abs: Option<&Path>) ->
             create_dirs     => create_dirs,
             xauthority_auto => rt.xauthority_auto.unwrap_or(true),
             pulse_auto      => rt.pulse_auto.unwrap_or(true),
-            heredoc_tag     => heredoc_tag(),
+            heredoc_tag     => heredoc_tag(spec),
             runtime_setup   => setup,
             runtime_entry   => entry,
             workdir         => rt.workdir.clone().unwrap_or_else(|| "/config/home".into()),
@@ -1070,5 +1084,38 @@ sif_file = "demo.sif"
             !out.contains("user variables from [runtime.vars]"),
             "no [runtime.vars] block expected when [runtime.vars] is absent:\n{out}"
         );
+    }
+
+    #[test]
+    fn launcher_heredoc_tag_is_deterministic() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let spec_path = tmp.path().join("demo.appspec");
+        std::fs::write(
+            &spec_path,
+            r#"
+[package]
+name    = "demo"
+version = "0.0.1"
+
+[build]
+base     = "alpine:3.21"
+template = "alpine"
+
+[runtime]
+sif_file = "demo.sif"
+entry    = "exec echo hi"
+"#,
+        )
+        .unwrap();
+        let spec = crate::load_spec(&spec_path).expect("load_spec");
+        let a = render_launcher(&spec, tmp.path()).expect("launcher");
+        let b = render_launcher(&spec, tmp.path()).expect("launcher");
+        assert_eq!(a, b, "launcher rendering must be stable");
+        let tag = a
+            .lines()
+            .find_map(|l| l.split("<<'").nth(1))
+            .and_then(|s| s.strip_suffix('\''))
+            .expect("heredoc tag");
+        assert!(tag.starts_with("APPSPEC_SETUP_"), "tag: {tag}");
     }
 }

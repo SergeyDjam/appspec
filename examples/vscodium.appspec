@@ -5,8 +5,6 @@
 [package]
 name        = "vscodium"
 version     = "1.143.17232"
-release     = "2"
-epoch       = 0
 description = "VSCodium — free/libre VS Code binary"
 
 # -----------------------------------------------------------------------------
@@ -15,7 +13,8 @@ description = "VSCodium — free/libre VS Code binary"
 [build]
 base     = "debian:bookworm"
 arch     = "amd64"
-template = "full"
+# Electron: минимальный runtime-шаблон.
+template = "electron"
 
 tools = [
     "ca-certificates",
@@ -28,6 +27,11 @@ url  = "https://github.com/VSCodium/vscodium/releases/download/{version}/codium_
 
 [build.apt]
 extra = [
+    # --- сеть / сертификаты ---
+    "ca-certificates",
+    "wget",
+    "curl",
+
     # --- session: WM + dbus ---
     "openbox",
     "dbus",
@@ -45,22 +49,16 @@ extra = [
     "libegl1",
     "libgles2",
     "libcanberra-gtk3-module",
-
-    # --- сеть / сертификаты ---
-    "ca-certificates",
-    "wget",
-    "curl",
-    "openssl",
-    "diffutils",
 ]
 
-# [build.collect] в режиме "full" не используется — оставлено для совместимости.
+# Ресурсы Electron; бинарь уже в payload .deb.
 [build.collect]
 binary = "/usr/bin/codium"
+includes = ["/usr/share/codium"]
 
 [build.scratch]
 workdir = "/config/home"
-cmd     = ["/usr/bin/codium"]
+cmd     = ["/usr/bin/codium", "--no-sandbox", "--disable-dev-shm-usage"]
 
 [build.scratch.env]
 LANG                               = "C.UTF-8"
@@ -74,8 +72,8 @@ GTK_USE_PORTAL                     = "0"
 # runtime — плоские поля сначала
 # -----------------------------------------------------------------------------
 [runtime]
-sif_file   = "%{name}-%{version}.sif"
-image_name = "%{name}:%{version}"
+sif_file   = "vscodium.sif"
+image_name = "vscodium:%{version}"
 template   = "default"
 
 state_dirs      = ["home", "log"]
@@ -175,7 +173,7 @@ CONFIG_DIR = "$HOME/vscodium_config"
 scope         = "user"
 launcher_name = "codium-container"
 desktop       = true
-icon          = "icons/vscodium.svg"
+icon          = "icons/vscodium.png"
 categories    = ["Development", "TextEditor", "IDE"]
 mime_types    = [
     "text/plain",

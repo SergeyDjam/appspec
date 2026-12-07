@@ -12,8 +12,8 @@ OCI export.
 
 - **One spec — every artifact.** Dockerfile, run script, SIF, .desktop,
   launcher — all generated from `*.appspec`.
-- **Ten build templates:** deb, tar, apt, generic, rpm, alpine,
-  alpine-slim, full, static, scratch.
+- **Eleven build templates:** deb, tar, apt, generic, rpm, alpine,
+  alpine-slim, electron, full, static, scratch.
 - **Three build engines:** buildah (rootless, OCI-native), podman, docker.
 - **Composable bundles:** base SIF + components (chroot/instance/both) +
   extensions from file / URL / IPFS / Open VSX / **local repository**.
@@ -85,20 +85,24 @@ Bundle:
 ```sh
 appspec bundle check examples/vscodium-bundle.appspec
 appspec bundle lock  examples/vscodium-bundle.appspec
-appspec bundle build examples/vscodium-bundle.appspec
+appspec build examples/vscodium-bundle.appspec
 appspec run          examples/vscodium-bundle.appspec
 ```
+
+`appspec build` is the single entry point for both kinds: it detects
+`[package]` vs `[bundle]` in the spec. The old `appspec bundle build`
+remains as an alias.
 
 Bundle with extensions (`.vsix` for VSCodium, `.oxt` for LibreOffice):
 
 ```sh
 # VSCodium: extensions are unpacked into directories, no install step
-appspec bundle build examples/vscodium-bundle.appspec
+appspec build examples/vscodium-bundle.appspec
 
 # LibreOffice: .oxt is copied into mount_dir and installed via unopkg
 # (put a local .oxt into examples/extensions/ — see the README there)
 appspec build -f examples/libreoffice.appspec
-appspec bundle build examples/libreoffice-bundle.appspec
+appspec build examples/libreoffice-bundle.appspec
 appspec run          examples/libreoffice-bundle.appspec
 ```
 
@@ -223,11 +227,13 @@ Full reference — in [`docs/spec.md`](docs/spec.md) (Russian).
 | rpm | RPM-based | 250 MB | .rpm + magicpak |
 | alpine | Alpine | 30-150 MB | apk --root (Go, Rust, Python) |
 | alpine-slim | Alpine | 8-50 MB | apk + magicpak (dynamic ELF) |
-| full | Debian | 400-800 MB | Electron, GUI with sandbox |
+| electron | Debian | 150-350 MB | Electron/Chromium GUI (minimal runtime) |
+| full | Debian | 400-800 MB | fallback for non-standard GUI |
 | static | Alpine | 30 MB | static binary + busybox |
 | scratch | Alpine | 30 MB | static binary, CLI-only |
 
 How to choose — [`docs/templates.md`](docs/templates.md) (Russian).
+Electron specifics — [`docs/electron.md`](docs/electron.md) (Russian).
 
 ## Macros
 
@@ -274,7 +280,7 @@ online without suffix → vsix).
 
 Behaviour per type:
 
-| `type` | What `bundle build` does | What is mounted | `[bundle.extensions].install` |
+| `type` | What `appspec build` does | What is mounted | `[bundle.extensions].install` |
 |--------|---------------------------|------------------|-------------------------------|
 | `vsix` | unpacks the `.vsix` into a directory `<publisher>.<name>-<version>/` under `$BUNDLE_DIR/extensions/` | `$BUNDLE_DIR/extensions/` → `mount_dir` | **not executed** (VSCodium picks up directories from `--extensions-dir` on its own) |
 | `file` | copies the file as-is to `$BUNDLE_DIR/extensions/<basename>` | `$BUNDLE_DIR/extensions/` → `mount_dir` | **executed** via `yes yes \| …` (auto-accept EULA: `unopkg`, `.deb`-installers) |
@@ -335,7 +341,7 @@ type = "file"
 (online via Open VSX, only for `type = "vsix"`).
 
 - `file = "./path.vsix"` — local (relative to `bundle.appspec`).
-- `url = "https://…"` — downloaded to `$BUNDLE_DIR/extensions/<basename>` on `bundle build`. Direct URLs on many sites change per release; for reproducibility prefer `file =`.
+- `url = "https://…"` — downloaded to `$BUNDLE_DIR/extensions/<basename>` on `appspec build`. Direct URLs on many sites change per release; for reproducibility prefer `file =`.
 - `cid = "bafy…"` — IPFS, `ipfs get` into `$BUNDLE_DIR/extensions/<cid>.bin`.
 
 Full example with all types — `examples/libreoffice-bundle.appspec`.
@@ -363,7 +369,7 @@ will be removed in 0.7.0.
 
 `appspec bundle lock` creates `bundle.lock.toml` with `sif_sha256` and
 `spec_sha256` for the base and each repo-ref component, storing canonical
-`name:version-release` refs. `bundle build` verifies `sif_sha256`: on
+`name:version-release` refs. `appspec build` verifies `sif_sha256`: on
 drift — warning, but goes with the fresh index.
 
 Full description — [`docs/bundles.md`](docs/bundles.md) (Russian).
@@ -547,6 +553,7 @@ Unit tests inside `src/bundle/loader.rs`, `src/bundle/model.rs`,
 
 - [`docs/spec.md`](docs/spec.md) — `*.appspec` reference (Russian).
 - [`docs/templates.md`](docs/templates.md) — templates, choice, custom (Russian).
+- [`docs/electron.md`](docs/electron.md) — Electron/Chromium build notes (Russian).
 - [`docs/bundles.md`](docs/bundles.md) — composite environments (Russian).
 - [`docs/macros.md`](docs/macros.md) — macros (Russian).
 - [`docs/engines.md`](docs/engines.md) — buildah/podman/docker (Russian).

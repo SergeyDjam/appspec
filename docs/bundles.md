@@ -79,7 +79,7 @@ provide = "git"
 Bundle-команды — клиентские: repo ищется по `--repo` → `$APPSPEC_REPO` →
 `source.path` профиля по умолчанию из `repos.toml` → XDG-кэш. Серверный
 `repo-server.toml` для них не используется (0.6.25). Если default-профиль
-remote (url/ipns), `bundle build` сам подтягивает недостающие пакеты
+remote (url/ipns), `appspec build` сам подтягивает недостающие пакеты
 локальных `spec`-ов в XDG-кэш перед резолвом (0.6.26). Ошибки pull —
 warning, дальше используется локальная сборка.
 
@@ -219,7 +219,7 @@ Codegen распознаёт podman-подобные компоненты по:
 `unzip`, а не `tar` (0.6.13).
 
 Подготовленные расширения хранятся в BUNDLE_CACHE/extensions/ID-VERSION.
-При каждом `bundle build` неиспользуемые каталоги/файлы (удалённые
+При каждом `appspec build` неиспользуемые каталоги/файлы (удалённые
 расширения, старые версии, `.tmp-extract-*`) вычищаются (0.6.20).
 В base-инстанс монтируется BUNDLE_DIR/extensions как каталог расширений
 редактора.
@@ -240,17 +240,24 @@ Codegen распознаёт podman-подобные компоненты по:
 ## Команды
 
 ~~~
+appspec build  bundle.appspec
 appspec bundle check  bundle.appspec
-appspec bundle build  bundle.appspec
 appspec bundle ls     bundle.appspec
 appspec bundle add    bundle.appspec git --from-spec ./git.appspec
 appspec bundle remove bundle.appspec git
 ~~~
 
+- build — единая команда для package и bundle: тип определяется по
+  `[package]`/`[bundle]`. Для bundle собирает `run.NAME.sh`; старый alias
+  `appspec bundle build` продолжает работать.
 - check — валидация без сборки. Exit 2 при ошибках.
-- build — собрать run.NAME.sh.
 - ls — показать состав.
 - add, remove — редактирование секции components в bundle.appspec.
+
+`appspec build` для bundle принимает bundle-флаги: `--output`, `--no-build`,
+`--no-lock`, `--locked`, `--repo`, `--trusted-key`, `--allow-unsigned`.
+`--force` относится к package; для bundle launcher и так пересобирается
+при каждом запуске.
 
 appspec run bundle.appspec — build плюс run.
 appspec clean bundle.appspec — удалить launcher и кэш.
@@ -295,7 +302,8 @@ Fingerprint sandbox'а — `sha256` SIF в имени каталога
 
 ### Trust и выбор репозитория (0.4.5)
 
-С 0.4.5 `bundle build|check|ls|lock` принимают:
+С 0.4.5 `appspec build` (для bundle), `bundle check`, `bundle ls` и
+`bundle lock` принимают:
 
 | Флаг | Default | Что |
 |---|---|---|
@@ -309,7 +317,7 @@ Fingerprint sandbox'а — `sha256` SIF в имени каталога
 - `trusted_keys` пуст и `--allow-unsigned` не задан → warning
   "no trusted keys configured; index signature not verified".
 - `trusted_keys` непуст → **fail-closed**: подпись `index.json`
-  обязательна и валидна. Невалидная подпись → `bundle build` / `bundle check`
+  обязательна и валидна. Невалидная подпись → `appspec build` / `bundle check`
   / `bundle lock` падает с exit != 0.
 - `bundle lock` проверяет подпись **до** записи lock'а. Lock нельзя
   снять с подменённого индекса.
@@ -318,15 +326,15 @@ Fingerprint sandbox'а — `sha256` SIF в имени каталога
 
 ```sh
 # Обычный build — репо из $APPSPEC_REPO
-appspec bundle build vscodium-bundle.appspec
+appspec build vscodium-bundle.appspec
 
 # Явный репо + проверка подписи (fail-closed)
-appspec bundle build vscodium-bundle.appspec \
+appspec build vscodium-bundle.appspec \
     --repo /srv/appspec-repo \
     --trusted-key ~/.config/appspec/trusted-keys.toml
 
 # Локальный репо без подписи — осознанный opt-out
-appspec bundle build vscodium-bundle.appspec \
+appspec build vscodium-bundle.appspec \
     --repo /srv/appspec-repo \
     --allow-unsigned
 ```

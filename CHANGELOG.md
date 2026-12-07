@@ -5,6 +5,58 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.31] - 2026-12-07
+
+### Added
+
+- **`template = "electron"`** — dedicated minimal runtime for
+  Electron/Chromium GUI apps:
+  - multi-stage build: the builder unpacks the `.deb` payload into a
+    staging tree; the final image installs only the curated Debian runtime
+    set (GTK, NSS, GBM, ALSA, XCB, xkbcommon, D-Bus, fonts) plus the
+    `.deb` `Depends` and copies just the app/resources;
+  - `tar`/`binary` sources and `[build.apt].extra` are supported too;
+  - writable `/tmp`, `/var/tmp`, `/dev/shm` (1777), Apptainer startscript,
+    `TMPDIR=/tmp` and `ELECTRON_DISABLE_SANDBOX=1` in the final image;
+  - no full builder rootfs and no `ldd`-only collection (Electron loads
+    NSS/GTK/GBM/ALSA libraries via `dlopen`, which `ldd` misses).
+- `examples/opencode-desktop.appspec` and
+  `appspec-specs/opencode-desktop.appspec` now use the new template and
+  include the Chromium `/dev/shm`/`--disable-dev-shm-usage` fixes.
+- VSCodium specs also switched to `template = "electron"`; only
+  `/usr/share/codium` is copied, runtime tools come from packages.
+- New `docs/electron.md` summarizes the Electron issues collected from the
+  “Check abf connection” session: SIGTRAP, dlopen libraries, missing
+  resources, `/dev/shm`, Chromium sandbox and D-Bus.
+
+### Fixed
+
+- **Stale `run.NAME.sh` after editing a spec.** `appspec run` previously
+  regenerated the launcher only when the file was missing, so an old
+  setup/entry (for example without `--disable-dev-shm-usage`) could be
+  reused and cause Electron SIGTRAP. `run` now re-renders generated files
+  on every invocation and writes them only when their content changed,
+  keeping mtimes stable for unchanged specs. Heredoc tags in the launcher
+  are now deterministic (previously a timestamp made every render look
+  different).
+- Documented Electron SIGTRAP, D-Bus noise and launcher-staleness causes
+  in `docs/troubleshooting.md`.
+
+## [0.6.30] - 2026-12-07
+
+### Added
+
+- **Unified `appspec build` for packages and bundles.** The spec kind is
+  detected from `[package]` / `[bundle]`, so the same command now builds a
+  SIF or a bundle launcher. Bundle options moved to the top-level command:
+  `--output`, `--no-build`, `--no-lock`, `--locked`, `--repo`,
+  `--trusted-key`, `--allow-unsigned`.
+  - `appspec build --force` keeps the package meaning ("rebuild SIF"); for
+    bundles the launcher is regenerated anyway.
+  - Bundle-only flags on a `[package]` spec are rejected with a clear error.
+  - `appspec bundle build` remains as a deprecated-compatible alias.
+  - `appspec all`/`appspec gen` continue to auto-detect the spec kind.
+
 ## [0.6.29] - 2026-12-07
 
 ### Added

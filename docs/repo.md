@@ -312,7 +312,7 @@ sif_sha256  = "74df01f…"
 spec_sha256 = "a1b2c3…"
 ```
 
-`bundle build` при наличии lock'а сверяет `sif_sha256`; при дрейфе — warning,
+`appspec build` при наличии lock'а сверяет `sif_sha256`; при дрейфе — warning,
 но идёт по свежему индексу. `--locked` превращает дрейф в ошибку.
 
 ## HTTP API

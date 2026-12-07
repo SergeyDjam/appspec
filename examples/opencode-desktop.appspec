@@ -5,7 +5,7 @@
 
 [package]
 name    = "opencode-desktop"
-version = "2.4.3"
+version = "2.3.0"
 
 release     = "1"
 epoch       = 0
@@ -27,9 +27,9 @@ bin      = "opencode-desktop"
 [build]
 base     = "debian:bookworm"
 arch     = "amd64"
-# "full" копирует весь rootfs из builder в scratch — единственный надёжный путь
-# для Electron без magicpak.
-template = "full"
+# Electron: выделенный минимальный runtime-шаблон (GTK/NSS/GBM/ALSA/XCB
+# и ресурсы приложения), без full rootfs и без ldd-эвристик.
+template = "electron"
 
 [build.source]
 type = "deb"
@@ -67,13 +67,15 @@ extra = [
 ]
 
 [build.collect]
-# Для "full" не используется, но поле обязательно.
 binary = "/opt/OpenCode/ai.opencode"
+includes = [
+    "/opt/OpenCode",
+]
 
 [build.scratch]
 workdir = "/config/home"
 # CMD не критичен для instance, но задаём для консистентности.
-cmd = ["/opt/OpenCode/ai.opencode"]
+cmd = ["/opt/OpenCode/ai.opencode", "--no-sandbox", "--disable-dev-shm-usage"]
 
 [build.scratch.env]
 LANG   = "C.UTF-8"
@@ -131,7 +133,7 @@ binds = [
     "/usr/local/share/fonts:/usr/local/share/fonts:ro",
 ]
 
-optional_binds = []
+optional_binds = ["/dev/shm:/dev/shm"]
 
 # Electron под fakeroot требует writable-tmpfs, но /config/home уже на хосте.
 setup = """
@@ -140,11 +142,18 @@ mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.cache" 2>/dev/null || true
 mkdir -p /usr/local/bin 2>/dev/null || true
 ln -sf /opt/OpenCode/ai.opencode /usr/local/bin/opencode-desktop 2>/dev/null || true
 
+# Chromium/Electron нужны writable /dev/shm и /tmp даже внутри instance.
+mkdir -p /dev/shm /tmp /var/tmp 2>/dev/null || true
+chmod 1777 /dev/shm /tmp /var/tmp 2>/dev/null || true
+export TMPDIR=/tmp
+
 export ELECTRON_DISABLE_SANDBOX=1
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u 2>/dev/null || echo 1000)}"
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+# Сессионный D-Bus: если адрес есть, но сокета нет — поднимаем свой.
+_dbus_sock="${DBUS_SESSION_BUS_ADDRESS#unix:path=}"
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ ! -S "$_dbus_sock" ]; then
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$HOME/.config/bus"
     dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork 2>/dev/null || true
 fi
@@ -153,7 +162,7 @@ export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
 """
 
-entry = 'exec /opt/OpenCode/ai.opencode --no-sandbox "$@"'
+entry = 'exec /opt/OpenCode/ai.opencode --no-sandbox --disable-dev-shm-usage "$@"'
 
 [runtime.vars]
 CONFIG_DIR = "$HOME/opencode-desktop_config"
@@ -165,19 +174,7 @@ CONFIG_DIR = "$HOME/opencode-desktop_config"
 scope         = "user"
 launcher_name = "opencode-desktop-container"
 desktop       = true
-icon          = "icons/opencode.png"
 categories    = ["Development", "IDE", "TextEditor"]
 comment       = "OpenCode Desktop (containerized, Electron)"
 wm_class      = "opencode-desktop"
 extra_files   = []
-
-[install.global]
-sif_dir   = "/opt/appspec/%{name}"
-bin_dir   = "/usr/local/bin"
-state_dir = "/var/lib/appspec/%{name}"
-
-[install.ipfs]
-enabled = false
-pin     = true
-gateway = "https://ipfs.io/ipfs"
-api_url = "http://127.0.0.1:5001"

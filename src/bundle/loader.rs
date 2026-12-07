@@ -1007,7 +1007,7 @@ fn openvsx_lookup(ext_id: &str, allow_fetch: bool) -> Result<(String, String)> {
         .split_once('.')
         .ok_or_else(|| anyhow!("ID должен быть publisher.name, получено `{ext_id}`"))?;
     if !allow_fetch {
-        bail!("online extension `{ext_id}`: нужен bundle build без --no-build");
+        bail!("online extension `{ext_id}`: нужен appspec build без --no-build");
     }
     let api = format!("https://open-vsx.org/api/{}/{}/latest", ns, name);
     let body = http_get(&api).with_context(|| format!("Open VSX API: {api}"))?;
