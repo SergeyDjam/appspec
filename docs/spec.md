@@ -123,6 +123,7 @@ MUSIC_DIR  = "${MUSIC_DIR:-$HOME/Music}"
 | launcher_name | string | Имя команды-лаунчера |
 | desktop | bool | Генерировать .desktop |
 | icon | path | PNG или SVG |
+| icon_fallback | bool | `true` — если `icon` не задан или файл отсутствует, скачать SVG с [theSVG](https://thesvg.org) (`APPSPEC_NO_ICON_FALLBACK=1` отключает) |
 | categories | [string] | Из freedesktop spec |
 | mime_types | [string] | MIME-типы |
 | comment | string | Comment= в .desktop |
@@ -131,6 +132,20 @@ MUSIC_DIR  = "${MUSIC_DIR:-$HOME/Music}"
 | extra_files | [obj] | Массив с полями from и to |
 | user, global | объекты | Переопределения путей |
 | ipfs | объект | Настройки IPFS |
+
+### Иконки и theSVG
+
+Если `[install].icon` не задан или указывает на отсутствующий файл,
+appspec ищет SVG по имени пакета и `bin` в открытой библиотеке
+[theSVG](https://thesvg.org) (порядок: `thesvg.org`, затем CDN jsDelivr).
+Найденная иконка встраивается в SIF-метки при сборке и устанавливается как
+`scalable/apps/<name>.svg`. Скачанные файлы кэшируются в
+`$XDG_CACHE_HOME/appspec/icons/`.
+
+Отключить: `[install] icon_fallback = false` или окружение
+`APPSPEC_NO_ICON_FALLBACK=1`. Для офлайн-зеркала можно указать
+`APPSPEC_ICON_BASE_URL` (раскладка `<base>/<slug>/default.svg`,
+поддерживается `file://`).
 
 ## macros
 
