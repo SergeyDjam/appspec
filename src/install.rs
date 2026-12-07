@@ -394,7 +394,12 @@ fn resolve_icon_opt(
                 .as_deref()
                 .map(|e| format!(" (SIF labels also unavailable: {e})"))
                 .unwrap_or_default();
-            bail!("иконка не найдена: {}{}", icon_src.display(), extra);
+            crate::log(format!(
+                "warning: иконка не найдена: {}{}",
+                icon_src.display(),
+                extra
+            ));
+            return Ok(None);
         }
         let bytes =
             fs::read(&icon_src).with_context(|| format!("reading icon {}", icon_src.display()))?;
@@ -426,7 +431,21 @@ fn install_icons(
 ) -> Result<Vec<PathBuf>> {
     let (bytes, filename, mimetype) = match resolve_icon_opt(spec, spec_dir, sif_path)? {
         Some(x) => x,
-        None => return Ok(Vec::new()),
+        None => {
+            if !spec.install.icon_fallback.unwrap_or(true) {
+                return Ok(Vec::new());
+            }
+            let mut names: Vec<&str> = vec![spec.package.name.as_str()];
+            if let Some(b) = &spec.package.bin {
+                if !b.is_empty() {
+                    names.push(b.as_str());
+                }
+            }
+            match crate::icons::fetch_svg(&names) {
+                Some((bytes, filename)) => (bytes, filename, "image/svg+xml".to_string()),
+                None => return Ok(Vec::new()),
+            }
+        }
     };
     let name = &spec.package.name;
     let mut installed: Vec<PathBuf> = Vec::new();

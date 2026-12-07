@@ -457,6 +457,9 @@ pub struct Install {
     pub desktop: Option<bool>,
     #[serde(default)]
     pub icon: Option<PathBuf>,
+    /// Fetch a missing icon from theSVG (default: true).
+    #[serde(default)]
+    pub icon_fallback: Option<bool>,
     #[serde(default)]
     pub categories: Vec<String>,
     #[serde(default)]

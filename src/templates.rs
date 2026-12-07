@@ -464,6 +464,8 @@ pub fn build_labels(spec: &Spec, spec_path: &Path) -> BTreeMap<String, String> {
     // --- содержимое спека для восстановления ---
 
     // --- иконка (E-icon): base64 в SIF для install-from-repo ---
+    let wants_icon = spec.install.desktop.unwrap_or(false) || spec.install.icon.is_some();
+    let mut icon_data: Option<(Vec<u8>, String)> = None;
     if let Some(icon_rel) = &spec.install.icon {
         let icon_path = spec_path
             .parent()
@@ -471,39 +473,58 @@ pub fn build_labels(spec: &Spec, spec_path: &Path) -> BTreeMap<String, String> {
             .unwrap_or_else(|| PathBuf::from(icon_rel));
         match std::fs::read(&icon_path) {
             Ok(raw) => {
-                if raw.len() > 4 * 1024 * 1024 {
-                    crate::log(format!(
-                        "warning: иконка {} слишком большая ({} B); LABEL может не пролезть в SIF",
-                        icon_path.display(),
-                        raw.len()
-                    ));
-                }
                 let filename = icon_path
                     .file_name()
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_else(|| format!("{}.png", pkg.name));
-                let mime = guess_icon_mimetype(&filename, &raw);
-                use sha2::{Digest, Sha256};
-                let mut h = Sha256::new();
-                h.update(&raw);
-                let sha = format!("{:x}", h.finalize());
-                m.insert("org.appspec.icon.filename".into(), filename);
-                m.insert("org.appspec.icon.mimetype".into(), mime.to_string());
-                m.insert("org.appspec.icon.sha256".into(), sha);
-                m.insert("org.appspec.icon.size".into(), raw.len().to_string());
-                m.insert(
-                    "org.appspec.icon.content.base64".into(),
-                    base64::engine::general_purpose::STANDARD.encode(&raw),
-                );
+                icon_data = Some((raw, filename));
             }
             Err(e) => {
+                let hint = if spec.install.icon_fallback.unwrap_or(true) && crate::icons::enabled()
+                {
+                    "попробую theSVG"
+                } else {
+                    "иконки не будет"
+                };
                 crate::log(format!(
-                    "warning: не могу прочитать иконку {}: {} (иконка не будет в SIF)",
+                    "warning: не могу прочитать иконку {}: {} ({})",
                     icon_path.display(),
-                    e
+                    e,
+                    hint
                 ));
             }
         }
+    }
+    if icon_data.is_none() && wants_icon && spec.install.icon_fallback.unwrap_or(true) {
+        let mut names: Vec<&str> = vec![pkg.name.as_str()];
+        if let Some(b) = &pkg.bin {
+            if !b.is_empty() {
+                names.push(b.as_str());
+            }
+        }
+        icon_data = crate::icons::fetch_svg(&names);
+    }
+    if let Some((raw, filename)) = icon_data {
+        if raw.len() > 4 * 1024 * 1024 {
+            crate::log(format!(
+                "warning: иконка {} слишком большая ({} B); LABEL может не пролезть в SIF",
+                filename,
+                raw.len()
+            ));
+        }
+        let mime = guess_icon_mimetype(&filename, &raw);
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(&raw);
+        let sha = format!("{:x}", h.finalize());
+        m.insert("org.appspec.icon.filename".into(), filename);
+        m.insert("org.appspec.icon.mimetype".into(), mime.to_string());
+        m.insert("org.appspec.icon.sha256".into(), sha);
+        m.insert("org.appspec.icon.size".into(), raw.len().to_string());
+        m.insert(
+            "org.appspec.icon.content.base64".into(),
+            base64::engine::general_purpose::STANDARD.encode(&raw),
+        );
     }
     match std::fs::read(spec_path) {
         Ok(raw) => {

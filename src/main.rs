@@ -1,4 +1,5 @@
 mod bundle;
+mod icons;
 mod install;
 mod macros;
 mod repo;

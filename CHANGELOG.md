@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.29] - 2026-12-07
+
+### Added
+
+- **Fallback icons from [theSVG](https://thesvg.org).** When
+  `[install].icon` is absent or the local file is missing, appspec looks up
+  the package/`bin` name in theSVG (with a jsDelivr CDN fallback) and uses
+  the SVG both for SIF icon labels at build time and for the installed
+  `.desktop` icon. Lookup failures are non-fatal.
+  - `[install] icon_fallback = false` or `APPSPEC_NO_ICON_FALLBACK=1`
+    disables the lookup.
+  - `APPSPEC_ICON_BASE_URL=<dir>` points at an offline mirror with the
+    same `<base>/<slug>/default.svg` layout (also accepts `file://`).
+  - Downloaded icons are cached in `$XDG_CACHE_HOME/appspec/icons/`.
+
 ## [0.6.28] - 2026-12-06
 
 ### Added
