@@ -22,7 +22,7 @@ use clap::Subcommand;
 
 #[derive(Debug, Subcommand)]
 pub enum BundleCommand {
-    /// Собрать/пересобрать launcher по bundle.toml
+    /// Собрать/пересобрать launcher по bundle.toml (алиас `appspec build`)
     Build(commands::BuildArgs),
     /// Показать состав bundle
     Ls(commands::LsArgs),

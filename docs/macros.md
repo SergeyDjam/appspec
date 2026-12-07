@@ -4,7 +4,7 @@
 Работают и в простых полях вида binary или build.apt.extra, и внутри
 многострочных setup и entry.
 
-С 0.6.10 макросы раскрываются и в bundle-спеках (`bundle build/check/add`).
+С 0.6.10 макросы раскрываются и в bundle-спеках (`appspec build`, `bundle check/add`).
 `name`/`version` берутся из `[bundle]`; `_bindir`/`_sbindir`/`_libdir` и
 остальные пути — со стандартными значениями, как у обычного спека.
 

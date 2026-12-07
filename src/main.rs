@@ -35,12 +35,35 @@ enum Cmd {
     /// Сгенерировать Dockerfile + launcher (без сборки)
     Gen { spec: PathBuf },
 
-    /// Сгенерировать и собрать SIF
+    /// Сгенерировать и собрать SIF (package) или bundle-лаунчер
+    ///
+    /// Тип определяется по файлу: `[package]` → SIF, `[bundle]` → launcher.
     Build {
         spec: PathBuf,
-        /// Пересобрать, даже если SIF уже существует
+        /// Для package: пересобрать, даже если SIF уже существует
         #[arg(short, long)]
         force: bool,
+        /// Только для bundle: путь к генерируемому launcher
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Только для bundle: не собирать отсутствующие SIF и не скачивать
+        #[arg(long)]
+        no_build: bool,
+        /// Только для bundle: не сверять bundle.lock.toml
+        #[arg(long)]
+        no_lock: bool,
+        /// Только для bundle: требовать bundle.lock.toml и падать при drift
+        #[arg(long, conflicts_with = "no_lock")]
+        locked: bool,
+        /// Только для bundle: корень репозитория для источников
+        #[arg(long)]
+        repo: Option<PathBuf>,
+        /// Только для bundle: ed25519 pubkey для index.json (repeatable)
+        #[arg(long = "trusted-key")]
+        trusted_keys: Vec<PathBuf>,
+        /// Только для bundle: принять неподписанный index.json
+        #[arg(long)]
+        allow_unsigned: bool,
     },
 
     /// Запустить: для обычного spec — SIF-лаунчер, для bundle — собранный bundle-лаунчер
@@ -177,7 +200,30 @@ fn main() {
 
     let result: Result<i32> = match cli.cmd {
         Cmd::Gen { spec } => cmd_gen(&spec).map(|_| 0),
-        Cmd::Build { spec, force } => cmd_build(&spec, force).map(|_| 0),
+        Cmd::Build {
+            spec,
+            force,
+            output,
+            no_build,
+            no_lock,
+            locked,
+            repo,
+            trusted_keys,
+            allow_unsigned,
+        } => cmd_build(
+            &spec,
+            BuildOpts {
+                force,
+                output,
+                no_build,
+                no_lock,
+                locked,
+                repo,
+                trusted_keys,
+                allow_unsigned,
+            },
+        )
+        .map(|_| 0),
         Cmd::Run {
             spec,
             from,
@@ -201,9 +247,15 @@ fn main() {
         Cmd::Stop { spec } => cmd_stop(&spec).map(|_| 0),
         Cmd::All { spec, force } => {
             let s = spec.display().to_string();
-            cmd_build(&spec, force)
-                .and_then(|_| cmd_run(&s, None, None, None, &[], false, false, false))
-                .map(|_| 0)
+            cmd_build(
+                &spec,
+                BuildOpts {
+                    force,
+                    ..Default::default()
+                },
+            )
+            .and_then(|_| cmd_run(&s, None, None, None, &[], false, false, false))
+            .map(|_| 0)
         }
         Cmd::Clean { spec, purge } => cmd_clean(&spec, purge).map(|_| 0),
 
@@ -514,6 +566,17 @@ fn cmd_gen(spec_path: &Path) -> Result<()> {
     }
 }
 
+fn write_if_changed(path: &Path, content: impl AsRef<[u8]>) -> Result<bool> {
+    let content = content.as_ref();
+    if let Ok(old) = fs::read(path) {
+        if old == content {
+            return Ok(false);
+        }
+    }
+    fs::write(path, content).with_context(|| format!("writing {}", path.display()))?;
+    Ok(true)
+}
+
 fn cmd_gen_app(spec_path: &Path) -> Result<()> {
     let spec = load_spec(spec_path)?;
     let dir = spec_dir(spec_path);
@@ -526,12 +589,16 @@ fn cmd_gen_app(spec_path: &Path) -> Result<()> {
     let df = templates::render_dockerfile(&spec, &dir, spec_path)?;
     let rl = templates::render_launcher(&spec, &dir)?;
 
-    fs::write(&df_path, df)?;
-    fs::write(&rl_path, rl)?;
+    let df_changed = write_if_changed(&df_path, df)?;
+    let rl_changed = write_if_changed(&rl_path, rl)?;
     set_exec(&rl_path)?;
 
-    log(format!("Wrote {}", df_path.display()));
-    log(format!("Wrote {}", rl_path.display()));
+    if df_changed {
+        log(format!("Wrote {}", df_path.display()));
+    }
+    if rl_changed {
+        log(format!("Wrote {}", rl_path.display()));
+    }
     Ok(())
 }
 
@@ -554,10 +621,53 @@ fn cmd_gen_bundle(bundle_path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn cmd_build(spec_path: &Path, force: bool) -> Result<()> {
+#[derive(Default)]
+struct BuildOpts {
+    force: bool,
+    output: Option<PathBuf>,
+    no_build: bool,
+    no_lock: bool,
+    locked: bool,
+    repo: Option<PathBuf>,
+    trusted_keys: Vec<PathBuf>,
+    allow_unsigned: bool,
+}
+
+fn cmd_build(spec_path: &Path, opts: BuildOpts) -> Result<()> {
     match spec_kind(spec_path)? {
-        SpecKind::App => cmd_build_app(spec_path, force),
-        SpecKind::Bundle => cmd_build_bundle(spec_path),
+        SpecKind::App => {
+            let mut bundle_only = Vec::new();
+            if opts.output.is_some() {
+                bundle_only.push("--output");
+            }
+            if opts.no_build {
+                bundle_only.push("--no-build");
+            }
+            if opts.no_lock {
+                bundle_only.push("--no-lock");
+            }
+            if opts.locked {
+                bundle_only.push("--locked");
+            }
+            if opts.repo.is_some() {
+                bundle_only.push("--repo");
+            }
+            if !opts.trusted_keys.is_empty() {
+                bundle_only.push("--trusted-key");
+            }
+            if opts.allow_unsigned {
+                bundle_only.push("--allow-unsigned");
+            }
+            if !bundle_only.is_empty() {
+                bail!(
+                    "{}: {} применимы только к bundle-спекам",
+                    spec_path.display(),
+                    bundle_only.join(", ")
+                );
+            }
+            cmd_build_app(spec_path, opts.force)
+        }
+        SpecKind::Bundle => cmd_build_bundle(spec_path, opts),
     }
 }
 
@@ -723,21 +833,24 @@ fn patch_startscript_via_sandbox(sif: &Path, ss_body: &str, name: &str, dir: &Pa
     Ok(())
 }
 
-fn cmd_build_bundle(bundle_path: &Path) -> Result<()> {
+fn cmd_build_bundle(bundle_path: &Path, opts: BuildOpts) -> Result<()> {
     use crate::bundle;
+    if opts.force {
+        log("bundle: --force не требуется — launcher пересобирается всегда");
+    }
     let args = bundle::commands::BuildArgs {
         spec: bundle_path.display().to_string(),
-        output: None,
-        no_build: false,
-        no_lock: false,
-        locked: false,
-        repo: None,
-        trusted_keys: Vec::new(),
-        allow_unsigned: false,
+        output: opts.output.map(|p| p.display().to_string()),
+        no_build: opts.no_build,
+        no_lock: opts.no_lock,
+        locked: opts.locked,
+        repo: opts.repo,
+        trusted_keys: opts.trusted_keys,
+        allow_unsigned: opts.allow_unsigned,
     };
     let code = bundle::commands::build(args)?;
     if code != 0 {
-        bail!("bundle build завершился с кодом {code}");
+        bail!("сборка bundle завершилась с кодом {code}");
     }
     Ok(())
 }
@@ -1279,7 +1392,7 @@ fn cmd_run_bundle_package(
     };
     let code = bundle::commands::build(args)?;
     if code != 0 {
-        bail!("bundle build завершился с кодом {code}");
+        bail!("сборка bundle завершилась с кодом {code}");
     }
 
     let bname = bundle_name(&spec_path)?;
@@ -1819,11 +1932,14 @@ fn cmd_run_app(spec_path: &Path) -> Result<()> {
 
     let sif = dir.join(spec.sif_file());
     let dockerfile = dir.join(format!("Dockerfile.{name}"));
-    let launcher = dir.join(format!("run.{name}.sh"));
 
-    if !launcher.exists() {
-        cmd_gen_app(spec_path)?;
-    }
+    // Always re-render generated files. `write_if_changed` keeps mtimes stable
+    // for unchanged content, so a spec edit cannot leave a stale launcher
+    // (old runtime setup/entry) while avoiding a spurious "Dockerfile newer
+    // than SIF" warning on every run.
+    cmd_gen_app(spec_path)?;
+
+    let launcher = dir.join(format!("run.{name}.sh"));
 
     if sif.is_file() && dockerfile.is_file() {
         let sif_mtime = fs::metadata(&sif)?.modified()?;
@@ -1865,7 +1981,7 @@ fn cmd_run_bundle(bundle_path: &Path) -> Result<()> {
     };
     let code = bundle::commands::build(args)?;
     if code != 0 {
-        bail!("bundle build завершился с кодом {code}");
+        bail!("сборка bundle завершилась с кодом {code}");
     }
 
     let name = bundle_name(bundle_path)?;

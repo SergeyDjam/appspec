@@ -155,8 +155,8 @@ musl-системах его нет.
 - Оставить каталог без /* — шаблон обойдёт его рекурсивно через
   find -type f.
 
-Все актуальные шаблоны (deb, tar, apt, generic, alpine-slim, full)
-фильтруют директории автоматически.
+Все актуальные шаблоны (deb, tar, apt, generic, alpine-slim, electron,
+full) фильтруют директории автоматически.
 
 ## magicpak: SIGILL и таймаут 124
 
@@ -166,8 +166,75 @@ musl-системах его нет.
 Причина. magicpak не работает с Electron/Chromium. Их sandbox
 использует низкоуровневые системные вызовы, несовместимые с ptrace.
 
-Решение. Использовать шаблон full, который не применяет magicpak.
-SIF получится больше, но соберётся и заработает.
+Решение. Использовать шаблон electron (минимальный runtime для
+Electron/Chromium) или full, который не применяет magicpak. electron
+предпочтительнее: SIF меньше, но все dlopen-библиотеки и ресурсы на месте.
+
+## Electron: запускается launcher старой версии
+
+Симптом. После правки спека (например, добавления `--disable-dev-shm-usage`)
+`appspec run` печатает старый setup/entry, и Electron падает с SIGTRAP.
+
+Причина. Старые версии `appspec run` генерировали `run.NAME.sh` только
+если файла не было. После замены `.appspec` старый launcher оставался.
+
+Решение. Обновить appspec (0.6.31+): `run` перегенерирует launcher при
+изменении содержимого спека/шаблона, не трогая mtime без необходимости.
+Для старых версий — удалить launcher вручную и запустить снова:
+
+~~~sh
+rm -f ./run.NAME.sh
+appspec gen ./NAME.appspec
+appspec run ./NAME.appspec
+~~~
+
+Проверить, что в launcher есть новые строки:
+
+~~~sh
+grep -nE 'disable-dev-shm-usage|TMPDIR=/tmp|/dev/shm' ./run.NAME.sh
+~~~
+
+## Electron: SIGTRAP при старте
+
+Причины по убыванию вероятности:
+
+1. Использован `deb-ldd`/`appimage`/минимальный rootfs без dlopen-библиотек.
+   Chromium грузит NSS/GTK/GBM/ALSA/XCB через `dlopen`, `ldd` их не видит.
+2. Не скопированы ресурсы Electron (`app.asar`, `locales`, `icudtl.dat`,
+   `chrome-sandbox`) — нужен рекурсивный include каталога приложения.
+3. Нет writable `/dev/shm` или `/tmp`.
+4. Запуск без `--no-sandbox` в контейнере без SUID-песочницы.
+
+Решение. Собрать с `template = "electron"`, указать
+`[build.collect].binary` и `includes = ["/opt/App"]`, а в entry добавить:
+
+~~~
+exec /opt/App/app --no-sandbox --disable-dev-shm-usage "$@"
+~~~
+
+В setup — создать `/dev/shm` и `/tmp` с mode 1777 и `TMPDIR=/tmp`.
+
+## Electron: Failed to connect to the bus
+
+Симптом. В логе много строк:
+
+~~~
+ERROR:dbus/bus.cc:406 Failed to connect to the bus:
+Failed to connect to socket /run/dbus/system_bus_socket
+~~~
+
+Причина. В контейнере нет системного D-Bus. Для GUI обычно достаточно
+сессионного.
+
+Решение. Запускать сессионный `dbus-daemon` в setup:
+
+~~~sh
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$HOME/.config/bus"
+dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork || true
+~~~
+
+Ошибки системного bus при этом остаются, но не фатальны. Шаблон electron
+ставит `dbus`/`dbus-x11`, поэтому бинарь `dbus-daemon` есть в образе.
 
 ## GUI: Could not find the Qt platform plugin xcb
 
@@ -712,13 +779,13 @@ apptainer exec examples/virt-daemon.sif sh -c \
 
 ```sh
 appspec build --force examples/virt-daemon.appspec
-appspec bundle build examples/vscodium-bundle.appspec
+appspec build examples/vscodium-bundle.appspec
 # при необходимости удалить старый sandbox:
 rm -rf "${APPSPEC_BUNDLE_CACHE:-$HOME/.cache}/appspec/bundles/vscodium-dev/sandboxes/libvirtd"
 appspec run examples/vscodium-bundle.appspec
 ```
 
-С 0.6.0 `bundle build` сам вызывает `appspec build --force`, если
+С 0.6.0 сборка bundle сама вызывает `appspec build --force`, если
 `spec.mtime` новее `sif.mtime`.
 
 ## `bridge[ansible]: /opt/utils/ansible отсутствует (нет .ready)` из `tofu`
@@ -795,7 +862,7 @@ APPSPEC_DISABLE_KVM=1 tofu apply
 
 ## VSCodium не видит расширения
 
-1. Убедитесь, что запускался `appspec run` / `appspec bundle build`, а не
+1. Убедитесь, что запускался `appspec run` / `appspec build`, а не
    только старый `run.vscodium-dev.sh`: расширения готовятся на этапе
    build.
 2. Launcher печатает:

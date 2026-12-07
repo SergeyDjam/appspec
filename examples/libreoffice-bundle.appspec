@@ -15,7 +15,7 @@
 #      (Прямые URL у extensions.libreoffice.org меняются от релиза к релизу,
 #      поэтому используем `file =`, а не `url =`.)
 #   2. Положить в ./extensions/ рядом с этим спеком.
-#   3. appspec bundle build — файл будет смонтирован в /opt/extensions
+#   3. appspec build — файл будет смонтирован в /opt/extensions
 #      и установлен через `unopkg add --shared {file}`.
 # =============================================================================
 

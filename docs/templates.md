@@ -39,7 +39,11 @@
 | rpm | RPM + magicpak | ROSA/ALT/Fedora |
 | alpine | Alpine + apk --root | Языковые тулчейны (Go/Rust/Python) |
 | alpine-slim | Alpine + magicpak | CLI-утилиты, минимум |
-| full | Debian, без magicpak | Electron/GUI с sandbox |
+| full | Debian, без magicpak | Полный rootfs (совместимость) |
+| deb-ldd | Debian + ldd | Qt/GTK GUI с ldd-сборкой |
+| rpm-ldd | RPM + ldd | ROSA/ALT/Fedora GUI |
+| appimage | AppImage + ldd | AppImage-приложения |
+| electron | Debian + slim runtime | Electron/Chromium GUI без full rootfs |
 | static | Alpine, без magicpak | Статический бинарник и busybox и startscript |
 | scratch | Alpine, без magicpak | Статический бинарник без всего |
 
@@ -57,8 +61,56 @@ static если нужен apptainer shell для отладки или instance
 GUI с dlopen-плагинами (strawberry) — шаблон deb. magicpak --dynamic под
 Xvfb.
 
-Electron/GUI, виснущий на ptrace (vscodium) — шаблон full. Единственный
-путь, который гарантированно работает.
+Electron/Chromium GUI (opencode-desktop, VSCodium) — шаблон electron.
+Он ставит фиксированный runtime-набор (GTK, NSS, GBM, ALSA, XCB,
+xkbcommon, D-Bus, шрифты) и копирует только файлы приложения из `.deb`,
+без полного rootfs. `full` остаётся аварийным вариантом для нестандартных
+Electron-сборок, которым нужны отсутствующие в наборе библиотеки.
+
+### Шаблон electron
+
+Минимальный спек:
+
+~~~toml
+[build]
+base     = "debian:bookworm"
+template = "electron"
+
+[build.source]
+type = "deb"
+url  = "https://example.invalid/app_%{version}_amd64.deb"
+
+[build.collect]
+binary   = "/opt/App/app"
+includes = ["/opt/App"]       # app.asar, locales, icudtl.dat и т.п.
+
+[runtime]
+mode  = "instance"
+entry = 'exec /opt/App/app --no-sandbox --disable-dev-shm-usage "$@"'
+~~~
+
+Что делает шаблон:
+
+1. `builder` распаковывает `.deb` в `/stage` целиком (`dpkg-deb -x`),
+   поэтому ресурсы Electron не нужно перечислять в `includes`. Для
+   `tar`/`binary` копируются `extract_to`/`dest`, `binary` и `includes`.
+2. В финальный слой ставится только runtime-набор Debian и зависимости
+   `.deb` через `apt-get satisfy`; `wget`, `dpkg-dev`, `binutils` и
+   apt-кэш в образ не попадают.
+3. `includes` копируются рекурсивно с сохранением структуры; `/stage`
+   копируется в `/`, а не весь builder rootfs.
+4. Создаются writable `/tmp`, `/var/tmp`, `/dev/shm` (1777), install
+   startscript и `ENV TMPDIR=/tmp`, `ELECTRON_DISABLE_SANDBOX=1`.
+
+Chromium в контейнере требует `--no-sandbox` (нет SUID-песочницы) и
+`--disable-dev-shm-usage` (маленький `/dev/shm`). Эти флаги задаются в
+`[runtime].entry` и `[build.scratch].cmd`, а не шаблоном.
+
+Если приложение использует дополнительные `dlopen`-библиотеки, добавьте
+их пакеты в `[build.apt].extra`: шаблон поставит их в финальный слой.
+
+Подробный разбор Electron-проблем (SIGTRAP, D-Bus, `/dev/shm`, старый
+launcher) — [`docs/electron.md`](electron.md).
 
 ## Требование к static и scratch
 
