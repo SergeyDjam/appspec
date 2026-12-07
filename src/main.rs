@@ -150,6 +150,9 @@ enum Cmd {
         cmd: repo::RepoCommand,
     },
 
+    /// Поиск пакетов в репозитории (name, name:ver)
+    Search(repo::commands::SearchArgs),
+
     /// Сгенерировать shell-completion (bash, zsh, fish, elvish, powershell)
     ///
     /// Пример установки bash-completion:
@@ -276,6 +279,7 @@ fn main() {
             repo::RepoCommand::Add(a) => cmd_repo_add(a),
             other => repo::run(other),
         },
+        Cmd::Search(a) => repo::commands::search(a).map(|_| 0),
     };
 
     match result {

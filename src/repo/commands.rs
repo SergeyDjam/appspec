@@ -772,15 +772,61 @@ pub struct SearchArgs {
     pub root: Option<PathBuf>,
 }
 
+struct PackageQuery {
+    name: String,
+    version: Option<String>,
+}
+
+fn parse_package_query(q: &str, index: &meta::IndexV1) -> Option<PackageQuery> {
+    let q = q.trim();
+    if q.is_empty()
+        || q.contains(char::is_whitespace)
+        || q.contains('/')
+        || q.starts_with('.')
+        || q.starts_with('~')
+        || q.ends_with(".appspec")
+    {
+        return None;
+    }
+    let (name, version) = match q.split_once(':') {
+        Some((n, v)) if !n.is_empty() && !v.is_empty() => (n, Some(v.to_string())),
+        Some(_) => return None,
+        None => (q, None),
+    };
+    let name = name.to_ascii_lowercase();
+    if version.is_some() || index.packages.contains_key(&name) {
+        Some(PackageQuery { name, version })
+    } else {
+        None
+    }
+}
+
+fn version_matches(pkg: &meta::IndexPackage, v: &meta::IndexVersion, spec: &str) -> bool {
+    // Exact `version-release` key wins.
+    if let Some(exact) = pkg.versions.get(spec) {
+        return v.version == exact.version && v.release == exact.release;
+    }
+    // Full version → all its releases; `11` → all 11.x versions.
+    v.version == spec || v.version.starts_with(spec)
+}
+
 pub fn search(a: SearchArgs) -> Result<i32> {
     let origin = resolve_origin(&a.root)?;
     let index = read_index_from(&origin)?;
     let q = a.query.as_deref().map(str::to_lowercase);
+    let pq = a
+        .query
+        .as_deref()
+        .and_then(|q| parse_package_query(q, &index));
     let limit = a.limit.unwrap_or(usize::MAX);
 
     let mut results = Vec::new();
     for (name, pkg) in &index.packages {
-        if let Some(q) = &q {
+        if let Some(pq) = &pq {
+            if !name.eq_ignore_ascii_case(&pq.name) {
+                continue;
+            }
+        } else if let Some(q) = &q {
             let in_name = name.to_lowercase().contains(q);
             let in_summary = pkg
                 .summary
@@ -803,6 +849,13 @@ pub fn search(a: SearchArgs) -> Result<i32> {
         }
         let mut versions: Vec<&meta::IndexVersion> = Vec::new();
         for v in pkg.versions.values() {
+            if let Some(pq) = &pq {
+                if let Some(ver) = &pq.version {
+                    if !version_matches(pkg, v, ver) {
+                        continue;
+                    }
+                }
+            }
             if let Some(ar) = &a.arch {
                 if v.arch != *ar {
                     continue;

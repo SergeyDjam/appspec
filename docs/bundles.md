@@ -78,8 +78,10 @@ provide = "git"
 
 Bundle-команды — клиентские: repo ищется по `--repo` → `$APPSPEC_REPO` →
 `source.path` профиля по умолчанию из `repos.toml` → XDG-кэш. Серверный
-`repo-server.toml` для них не используется (0.6.25). Remote-профили
-(url/ipns) сначала нужно скачать через `repo pull`/`appspec run`.
+`repo-server.toml` для них не используется (0.6.25). Если default-профиль
+remote (url/ipns), `bundle build` сам подтягивает недостающие пакеты
+локальных `spec`-ов в XDG-кэш перед резолвом (0.6.26). Ошибки pull —
+warning, дальше используется локальная сборка.
 
 `bundle.lock.toml` хранит канонический ref (`foo:1.2.3-1`) независимо от
 того, что было написано в `spec`.

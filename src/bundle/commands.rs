@@ -1,7 +1,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
 use std::collections::{HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::model::{ComponentMode, PreparedExtension, ResolvedFile};
 use super::{codegen, loader, model, validate};
@@ -151,6 +151,118 @@ fn spec_base_dir(spec_path: &std::path::Path) -> PathBuf {
         .filter(|p| !p.as_os_str().is_empty())
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Sources of the default client profile (or $APPSPEC_REPO URL/profile).
+fn client_pull_sources() -> Vec<String> {
+    if let Ok(v) = std::env::var("APPSPEC_REPO") {
+        if !v.is_empty() {
+            if v.contains("://") {
+                return vec![v];
+            }
+            if let Ok((_, cc)) = crate::repo::config::find_client_config(None) {
+                if let Some(p) = cc.profile(&v) {
+                    return crate::repo::commands::profile_sources(p).unwrap_or_default();
+                }
+            }
+            return Vec::new();
+        }
+    }
+    if let Ok((_, cc)) = crate::repo::config::find_client_config(None) {
+        if let Some(def) = &cc.default {
+            if let Some(p) = cc.profile(def) {
+                return crate::repo::commands::profile_sources(p).unwrap_or_default();
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn repo_has_package(root: &crate::repo::layout::RepoRoot, name: &str, ver_spec: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(root.index_path()) else {
+        return false;
+    };
+    let Ok(index) = serde_json::from_str::<crate::repo::meta::IndexV1>(&text) else {
+        return false;
+    };
+    match crate::repo::run_package::pick_version(&index, name, Some(ver_spec)) {
+        Ok((_, v)) => crate::repo::util::blob_path(&root.path, &v.sif_sha256).is_file(),
+        Err(_) => false,
+    }
+}
+
+/// Best-effort pull of local `spec` packages that are not built locally and
+/// not present in the local repo yet. Uses the default client profile.
+fn prefetch_local_specs(
+    file: &model::BundleFile,
+    base_dir: &Path,
+    root: &crate::repo::layout::RepoRoot,
+    trusted_keys: &[PathBuf],
+    allow_unsigned: bool,
+) -> Result<()> {
+    let sources: Vec<String> = client_pull_sources()
+        .into_iter()
+        .filter(|s| {
+            s.contains("://")
+                || crate::repo::layout::norm_path(Path::new(s))
+                    != crate::repo::layout::norm_path(&root.path)
+        })
+        .collect();
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let _lock = crate::repo::util::FileLock::acquire(&root.lock_path())?;
+
+    let mut specs: Vec<&model::SourceSpec> = vec![&file.bundle.base.source];
+    specs.extend(file.components.iter().map(|c| &c.source));
+    let mut seen: HashSet<String> = HashSet::new();
+    for src in specs {
+        let Some(s) = &src.spec else { continue };
+        match loader::classify_spec_source(s) {
+            loader::SpecSource::LocalPath(_) | loader::SpecSource::Ambiguous(_) => {}
+            _ => continue,
+        }
+        let sp = loader::resolve_relative(s, base_dir);
+        if !sp.is_file() {
+            continue;
+        }
+        let Ok(spec) = crate::load_spec(&sp) else {
+            continue;
+        };
+        let local_sif = sp
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(spec.sif_file());
+        if local_sif.is_file() {
+            continue;
+        }
+        let name = spec.package.name.to_ascii_lowercase();
+        let ver_spec = match &spec.package.release {
+            Some(r) => format!("{}-{}", spec.package.version, r),
+            None => spec.package.version.clone(),
+        };
+        let key = format!("{name}:{ver_spec}");
+        if !seen.insert(key.clone()) || repo_has_package(root, &name, &ver_spec) {
+            continue;
+        }
+        crate::log(format!(
+            "bundle: auto-pull {} from client sources ({})",
+            key,
+            sources.join(", ")
+        ));
+        let opts = crate::repo::pull::PullOpts {
+            sources: sources.clone(),
+            via: None,
+            spec_only: false,
+            sif_out: None,
+            trusted_key: trusted_keys.first().cloned(),
+            allow_unsigned,
+        };
+        if let Err(e) = crate::repo::pull::pull(root, &key, opts) {
+            eprintln!("warning: auto-pull {} failed: {:#}", key, e);
+        }
+    }
+    Ok(())
 }
 
 struct Resolved {
@@ -336,8 +448,21 @@ pub fn build(a: BuildArgs) -> Result<i32> {
     let (file, spec_path, cache) = load(&a.spec)?;
     let base_dir = spec_base_dir(&spec_path);
     let allow_fetch = !a.no_build;
+    let explicit_repo = a.repo.is_some();
     let repo_root = open_repo_root_for(&file, a.repo)?;
     let trusted = load_trusted_all(&a.trusted_keys)?;
+
+    // Auto-pull missing local spec packages from the default client profile
+    // (only when the user did not pin an explicit repository).
+    if !explicit_repo {
+        if let Some(root) = repo_root.as_ref() {
+            if let Err(e) =
+                prefetch_local_specs(&file, &base_dir, root, &a.trusted_keys, a.allow_unsigned)
+            {
+                eprintln!("warning: auto-pull: {e:#}");
+            }
+        }
+    }
 
     let static_issues = validate::validate_static(
         &file.bundle.base.source,
