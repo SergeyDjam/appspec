@@ -1,4 +1,5 @@
 mod bundle;
+mod cache;
 mod icons;
 mod install;
 mod macros;
@@ -116,6 +117,19 @@ enum Cmd {
         /// Для bundle: удалить ещё и persistent state (home/logs)
         #[arg(long)]
         purge: bool,
+    },
+
+    /// Показать запущенные Apptainer instances
+    Ps {
+        /// JSON-вывод `apptainer instance list --json`
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Просмотр и очистка кеша (run, bundles, icons)
+    Cache {
+        #[command(subcommand)]
+        cmd: cache::CacheCommand,
     },
 
     /// Установить SIF/bundle: локальный `.appspec` или пакет из репозитория
@@ -264,6 +278,9 @@ fn main() {
             .map(|_| 0)
         }
         Cmd::Clean { spec, purge } => cmd_clean(&spec, purge).map(|_| 0),
+
+        Cmd::Ps { json } => cmd_ps(json).map(|_| 0),
+        Cmd::Cache { cmd } => cache::run(cmd),
 
         Cmd::Install {
             spec,
@@ -1168,10 +1185,7 @@ fn writable_dir(p: &Path) -> bool {
     }
 }
 
-/// Writable cache directory for launchers/install staging.
-/// Falls back to `$XDG_RUNTIME_DIR` and `/tmp` when the home cache is
-/// read-only (e.g. CI runners with an unwritable `$HOME`).
-fn run_cache_dir() -> PathBuf {
+fn run_cache_candidates() -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(v) = std::env::var("XDG_CACHE_HOME") {
         if !v.is_empty() {
@@ -1191,6 +1205,25 @@ fn run_cache_dir() -> PathBuf {
     let uid = unsafe { libc::geteuid() };
     candidates.push(PathBuf::from(format!("/tmp/appspec-run-{uid}")));
     candidates.push(PathBuf::from("/tmp/appspec-run"));
+    candidates
+}
+
+/// Existing run-cache roots without creating anything (for `cache ls/clean`).
+pub(crate) fn run_cache_existing_roots() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in run_cache_candidates() {
+        if p.is_dir() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Writable cache directory for launchers/install staging.
+/// Falls back to `$XDG_RUNTIME_DIR` and `/tmp` when the home cache is
+/// read-only (e.g. CI runners with an unwritable `$HOME`).
+pub(crate) fn run_cache_dir() -> PathBuf {
+    let mut candidates = run_cache_candidates();
 
     for c in &candidates {
         if writable_dir(c) {
@@ -2087,6 +2120,27 @@ fn stop_bundle_base_instances(name: &str) {
                 .status();
         }
     }
+}
+
+/// Показать запущенные Apptainer instances.
+fn cmd_ps(json: bool) -> Result<()> {
+    if !which("apptainer") {
+        bail!("apptainer not found in PATH");
+    }
+    let mut cmd = Command::new("apptainer");
+    cmd.args(["instance", "list"]);
+    if json {
+        cmd.arg("--json");
+    }
+    let out = cmd.output().context("running `apptainer instance list`")?;
+    if !out.status.success() {
+        bail!(
+            "`apptainer instance list` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    print!("{}", String::from_utf8_lossy(&out.stdout));
+    Ok(())
 }
 
 /// Остановить instance, оставленный `appspec run` в режиме persist.

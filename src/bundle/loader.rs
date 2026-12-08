@@ -1217,23 +1217,25 @@ pub fn sanitize_filename(s: &str) -> String {
         .collect()
 }
 
-pub fn bundle_cache_dir(bundle_name: &str) -> PathBuf {
+pub fn bundle_cache_root() -> PathBuf {
     if let Ok(v) = std::env::var("APPSPEC_BUNDLE_CACHE") {
         if !v.is_empty() {
-            return PathBuf::from(v).join(bundle_name);
+            return PathBuf::from(v);
         }
     }
     if let Ok(v) = std::env::var("XDG_CACHE_HOME") {
         if !v.is_empty() {
-            return PathBuf::from(v).join("appspec/bundles").join(bundle_name);
+            return PathBuf::from(v).join("appspec/bundles");
         }
     }
     if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home)
-            .join(".cache/appspec/bundles")
-            .join(bundle_name);
+        return PathBuf::from(home).join(".cache/appspec/bundles");
     }
-    PathBuf::from("/tmp/appspec-bundles").join(bundle_name)
+    PathBuf::from("/tmp/appspec-bundles")
+}
+
+pub fn bundle_cache_dir(bundle_name: &str) -> PathBuf {
+    bundle_cache_root().join(bundle_name)
 }
 
 /// Persistent state bundle: home, логи и прочее, что не должно исчезать

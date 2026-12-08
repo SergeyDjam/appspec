@@ -143,6 +143,9 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 | `run SPEC [--build]` | Запустить launcher; `--build` сначала пересобирает устаревший/отсутствующий SIF |
 | `stop SPEC` | Остановить instance от `persist = true` |
 | `all SPEC [-f]` | build + run |
+| `ps [--json]` | Показать запущенные Apptainer instances |
+| `cache ls [--kind K] [--json]` | Показать кеш run/bundles/icons |
+| `cache clean [--kind K] [--dry-run] [--force]` | Очистить кеш |
 | `clean SPEC` | Удалить Dockerfile, launcher, SIF, tar, кэш |
 | `install SPEC` | Установить SIF + launcher + .desktop |
 | `uninstall SPEC` | Удалить всё из манифеста |
@@ -150,6 +153,30 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 | `bundle {check,build,ls,add,remove,lock}` | Составные окружения |
 | `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,export-oci}` | Локальный / удалённый репозиторий SIF |
 | `completions <SHELL>` | Сгенерировать bash/zsh/fish/elvish/powershell-completion |
+
+## Запущенные контейнеры и кеш
+
+~~~sh
+appspec ps                 # apptainer instance list
+appspec ps --json          # то же в JSON
+
+appspec cache ls           # run + bundles + icons, с размерами
+appspec cache ls --kind bundles --json
+
+appspec cache clean --dry-run
+appspec cache clean --kind run
+appspec cache clean --force   # включая bundles, даже если instance'ы запущены
+~~~
+
+Расположение кеша:
+
+| Kind | Путь |
+|------|------|
+| run | `$XDG_CACHE_HOME/appspec/run` (fallback `$XDG_RUNTIME_DIR`, `/tmp`) |
+| bundles | `$APPSPEC_BUNDLE_CACHE` или `$XDG_CACHE_HOME/appspec/bundles` |
+| icons | `$XDG_CACHE_HOME/appspec/icons` |
+
+`cache clean` не трогает persistent state bundle (`$XDG_DATA_HOME/appspec/bundles`).
 
 ## Спека `*.appspec`
 
