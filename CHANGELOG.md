@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.33] - 2026-12-08
+
+### Added
+
+- **`appspec ps [--json]`** — show running Apptainer instances
+  (`apptainer instance list`, JSON via `--json`).
+- **`appspec cache ls [--kind run|bundles|icons|all] [--json]`** —
+  list cache entries with recursive sizes, modification age and total
+  size.
+- **`appspec cache clean [--kind ...] [--dry-run] [--force]`** — remove
+  run launchers/staging, bundle sandboxes/extensions and downloaded icons.
+  - `--dry-run` prints what would be removed;
+  - bundle persistent state (`$XDG_DATA_HOME/appspec/bundles`) is never
+    touched;
+  - cleaning bundles is refused while Apptainer instances are running
+    unless `--force` is passed.
+
 ## [0.6.32] - 2026-12-08
 
 ### Added

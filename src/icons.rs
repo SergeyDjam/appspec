@@ -38,17 +38,32 @@ fn bases() -> Vec<String> {
     }
 }
 
-fn cache_dir() -> Option<PathBuf> {
+fn cache_candidates() -> Vec<PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .unwrap_or_else(std::env::temp_dir);
-    [
+    vec![
         base.join("appspec/icons"),
         std::env::temp_dir().join("appspec/icons"),
     ]
-    .into_iter()
-    .find(|dir| std::fs::create_dir_all(dir).is_ok())
+}
+
+pub(crate) fn cache_dir() -> Option<PathBuf> {
+    cache_candidates()
+        .into_iter()
+        .find(|dir| std::fs::create_dir_all(dir).is_ok())
+}
+
+/// Existing icon-cache roots without creating anything.
+pub(crate) fn cache_existing_roots() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in cache_candidates() {
+        if p.is_dir() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 fn which(name: &str) -> bool {

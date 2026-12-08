@@ -145,6 +145,9 @@ See [`docs/repo.md`](docs/repo.md) for details.
 | `run SPEC [--build]` | Run launcher; `--build` rebuilds a stale/missing SIF first |
 | `stop SPEC` | Stop instance left by `persist = true` |
 | `all SPEC [-f]` | build + run |
+| `ps [--json]` | Show running Apptainer instances |
+| `cache ls [--kind K] [--json]` | List run/bundles/icons cache entries |
+| `cache clean [--kind K] [--dry-run] [--force]` | Remove cache entries |
 | `clean SPEC` | Remove Dockerfile, launcher, SIF, tar, cache |
 | `install SPEC` | Install SIF + launcher + .desktop |
 | `uninstall SPEC` | Remove everything from the manifest |
@@ -152,6 +155,30 @@ See [`docs/repo.md`](docs/repo.md) for details.
 | `bundle {check,build,ls,add,remove,lock}` | Composable environments |
 | `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,export-oci}` | Local / remote SIF repository |
 | `completions <SHELL>` | Generate bash/zsh/fish/elvish/powershell completion |
+
+## Running instances and cache
+
+~~~sh
+appspec ps                 # apptainer instance list
+appspec ps --json          # same, JSON
+
+appspec cache ls           # run + bundles + icons, with sizes
+appspec cache ls --kind bundles --json
+
+appspec cache clean --dry-run
+appspec cache clean --kind run
+appspec cache clean --force   # bundles too, even if instances are running
+~~~
+
+Cache locations:
+
+| Kind | Path |
+|------|------|
+| run | `$XDG_CACHE_HOME/appspec/run` (fallback `$XDG_RUNTIME_DIR`, `/tmp`) |
+| bundles | `$APPSPEC_BUNDLE_CACHE` or `$XDG_CACHE_HOME/appspec/bundles` |
+| icons | `$XDG_CACHE_HOME/appspec/icons` |
+
+`cache clean` never touches bundle persistent state (`$XDG_DATA_HOME/appspec/bundles`).
 
 ## Spec `*.appspec`
 

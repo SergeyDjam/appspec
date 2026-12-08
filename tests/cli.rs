@@ -19,6 +19,8 @@ fn help_lists_all_commands() {
         .stdout(predicate::str::contains("stop"))
         .stdout(predicate::str::contains("all"))
         .stdout(predicate::str::contains("clean"))
+        .stdout(predicate::str::contains("ps"))
+        .stdout(predicate::str::contains("cache"))
         .stdout(predicate::str::contains("install"))
         .stdout(predicate::str::contains("bundle"));
 }
@@ -445,4 +447,117 @@ cmd = ["/opt/Demo/demo", "--no-sandbox", "--disable-dev-shm-usage"]
     // The final image must not copy the whole builder rootfs.
     assert!(!df.contains("COPY --from=builder / /"));
     assert!(!df.contains("COPY --from=builder /bundle /"));
+}
+
+#[test]
+fn ps_lists_apptainer_instances() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let apptainer = bin.join("apptainer");
+    fs::write(
+        &apptainer,
+        r#"#!/bin/sh
+if [ "$1" = "instance" ] && [ "$2" = "list" ]; then
+    if [ "$3" = "--json" ]; then
+        echo '{"instances":[{"name":"demo","pid":42}]}'
+    else
+        printf 'INSTANCE NAME PID IP IMAGE\n'
+        printf 'demo 42 - /tmp/demo.sif\n'
+    fi
+    exit 0
+fi
+exit 1
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&apptainer, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    appspec()
+        .env("PATH", &path)
+        .arg("ps")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("demo"))
+        .stdout(predicate::str::contains("INSTANCE"));
+
+    appspec()
+        .env("PATH", &path)
+        .args(["ps", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"instances\""));
+}
+
+#[test]
+fn cache_ls_and_clean_cover_run_bundles_and_icons() {
+    let dir = TempDir::new().unwrap();
+    let cache = dir.path().join("cache");
+    let data = dir.path().join("data");
+    fs::create_dir_all(cache.join("appspec/run/demo")).unwrap();
+    fs::create_dir_all(cache.join("appspec/bundles/b1/sandboxes")).unwrap();
+    fs::create_dir_all(cache.join("appspec/icons")).unwrap();
+    fs::create_dir_all(data.join("appspec/bundles/b1")).unwrap();
+    fs::write(cache.join("appspec/run/demo/launcher"), b"hello").unwrap();
+    fs::write(
+        cache.join("appspec/bundles/b1/sandboxes/file"),
+        b"0123456789",
+    )
+    .unwrap();
+    fs::write(cache.join("appspec/icons/demo.svg"), b"<svg/>").unwrap();
+    fs::write(data.join("appspec/bundles/b1/state"), b"keep").unwrap();
+
+    let envs = [
+        ("XDG_CACHE_HOME", cache.as_path()),
+        ("XDG_DATA_HOME", data.as_path()),
+        ("HOME", dir.path()),
+    ];
+
+    let mut cmd = appspec();
+    cmd.args(["cache", "ls"]);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.assert()
+        .success()
+        .stdout(predicate::str::contains("run"))
+        .stdout(predicate::str::contains("bundles"))
+        .stdout(predicate::str::contains("icons"))
+        .stdout(predicate::str::contains("total:"));
+
+    let mut cmd = appspec();
+    cmd.args(["cache", "clean", "--kind", "run", "--dry-run"]);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.assert().success();
+    assert!(cache.join("appspec/run/demo/launcher").is_file());
+
+    let mut cmd = appspec();
+    cmd.args(["cache", "clean", "--kind", "run"]);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.assert().success();
+    assert!(!cache.join("appspec/run").exists());
+    assert!(cache.join("appspec/bundles/b1/sandboxes/file").is_file());
+    assert!(cache.join("appspec/icons/demo.svg").is_file());
+
+    let mut cmd = appspec();
+    cmd.args(["cache", "clean", "--force"]);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.assert().success();
+    assert!(!cache.join("appspec/bundles").exists());
+    assert!(!cache.join("appspec/icons").exists());
+    // Persistent bundle state must survive cache cleaning.
+    assert!(data.join("appspec/bundles/b1/state").is_file());
 }
