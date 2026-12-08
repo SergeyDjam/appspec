@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.32] - 2026-12-08
+
+### Added
+
+- **`appspec run --build` for local specs.** Before launching, appspec
+  rebuilds the SIF when it is missing or when the `.appspec`/`Dockerfile`
+  is newer than the SIF. This prevents running an Electron app from a
+  stale image (the same class of problem as the stale launcher).
+  - For bundles the flag is not needed: `bundle build` already refreshes
+    stale local SIFs.
+  - For repository package names the flag is ignored with a warning.
+
+### Changed
+
+- **`appspec build` rebuilds stale SIFs automatically.** If the SIF exists
+  but the spec or generated Dockerfile is newer, `build` rebuilds it
+  without requiring `--force`. `--force` still forces a rebuild when
+  everything is up to date.
+- `appspec run` on a stale SIF now prints a hint to use
+  `appspec run --build` (or `appspec build -f`).
+- `appspec all` benefits from the same freshness check because it calls
+  `build` first.
+
 ## [0.6.31] - 2026-12-07
 
 ### Added

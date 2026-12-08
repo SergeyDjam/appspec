@@ -351,6 +351,56 @@ entry = "exec echo {entry}"
 }
 
 #[test]
+fn run_build_skips_fresh_sif() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    let dir = TempDir::new().unwrap();
+    let spec = dir.path().join("demo.appspec");
+    fs::write(
+        &spec,
+        r#"
+[package]
+name = "demo"
+version = "0.0.1"
+
+[build]
+base = "alpine:3.21"
+template = "alpine"
+
+[runtime]
+sif_file = "demo.sif"
+entry = "exec echo hi"
+"#,
+    )
+    .unwrap();
+
+    appspec()
+        .args(["gen", spec.to_str().unwrap()])
+        .assert()
+        .success();
+    std::thread::sleep(Duration::from_millis(1100));
+    fs::write(dir.path().join("demo.sif"), b"fake-sif").unwrap();
+
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let apptainer = bin.join("apptainer");
+    fs::write(&apptainer, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&apptainer, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    appspec()
+        .env("PATH", &path)
+        .args(["run", spec.to_str().unwrap(), "--build"])
+        .assert()
+        .success();
+}
+
+#[test]
 fn electron_template_is_minimal_and_keeps_app_resources() {
     let dir = TempDir::new().unwrap();
     let spec = dir.path().join("electron.appspec");

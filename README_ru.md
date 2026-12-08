@@ -140,7 +140,7 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 |---------|----------|
 | `gen SPEC` | Сгенерировать Dockerfile и run-скрипт |
 | `build SPEC [-f]` | gen + image build + SIF |
-| `run SPEC` | Запустить launcher (SIF или bundle) |
+| `run SPEC [--build]` | Запустить launcher; `--build` сначала пересобирает устаревший/отсутствующий SIF |
 | `stop SPEC` | Остановить instance от `persist = true` |
 | `all SPEC [-f]` | build + run |
 | `clean SPEC` | Удалить Dockerfile, launcher, SIF, tar, кэш |
