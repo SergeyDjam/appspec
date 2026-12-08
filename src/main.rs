@@ -90,6 +90,10 @@ enum Cmd {
         /// Ignore installed launchers and resolve/pull from the repository
         #[arg(long)]
         refresh: bool,
+        /// Перед запуском пересобрать SIF, если spec/Dockerfile новее SIF
+        /// (для локального `.appspec`; bundle и так пересобирается)
+        #[arg(long)]
+        build: bool,
         /// Только подготовить (pull + launcher), не запускать
         #[arg(long)]
         dry_run: bool,
@@ -232,6 +236,7 @@ fn main() {
             trusted_keys,
             allow_unsigned,
             refresh,
+            build,
             dry_run,
         } => cmd_run(
             &spec,
@@ -241,6 +246,7 @@ fn main() {
             &trusted_keys,
             allow_unsigned,
             refresh,
+            build,
             dry_run,
         )
         .map(|_| 0),
@@ -254,7 +260,7 @@ fn main() {
                     ..Default::default()
                 },
             )
-            .and_then(|_| cmd_run(&s, None, None, None, &[], false, false, false))
+            .and_then(|_| cmd_run(&s, None, None, None, &[], false, false, false, false))
             .map(|_| 0)
         }
         Cmd::Clean { spec, purge } => cmd_clean(&spec, purge).map(|_| 0),
@@ -671,6 +677,20 @@ fn cmd_build(spec_path: &Path, opts: BuildOpts) -> Result<()> {
     }
 }
 
+fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// SIF is stale when it is missing or the spec/Dockerfile is newer.
+fn sif_needs_rebuild(spec_path: &Path, sif: &Path, dockerfile: &Path) -> bool {
+    let Some(sif_mtime) = file_mtime(sif) else {
+        return true;
+    };
+    [spec_path, dockerfile]
+        .iter()
+        .any(|p| file_mtime(p).is_some_and(|t| t > sif_mtime))
+}
+
 fn cmd_build_app(spec_path: &Path, force: bool) -> Result<()> {
     let spec = load_spec(spec_path)?;
     let dir = spec_dir(spec_path);
@@ -678,20 +698,24 @@ fn cmd_build_app(spec_path: &Path, force: bool) -> Result<()> {
 
     cmd_gen_app(spec_path)?;
 
-    if sif.exists() && !force {
+    let name = &spec.package.name;
+    let df = dir.join(format!("Dockerfile.{name}"));
+
+    if sif.is_file() && !force {
+        if !sif_needs_rebuild(spec_path, &sif, &df) {
+            log(format!("SIF уже свежий: {}", sif.display()));
+            return Ok(());
+        }
         log(format!(
-            "SIF уже существует: {} (используй --force для пересборки)",
+            "spec/Dockerfile новее SIF — пересобираю {}",
             sif.display()
         ));
-        return Ok(());
     }
 
     let engine = detect_engine()?;
     log(format!("engine: {:?}", engine));
 
     let image = spec.image_name();
-    let name = &spec.package.name;
-    let df = dir.join(format!("Dockerfile.{name}"));
     let tar = dir.join(format!("{name}.tar"));
 
     log(format!("Building image {image}…"));
@@ -1093,9 +1117,13 @@ fn cmd_run(
     trusted_keys: &[PathBuf],
     allow_unsigned: bool,
     refresh: bool,
+    build: bool,
     dry_run: bool,
 ) -> Result<()> {
     if is_package_name(spec) {
+        if build {
+            log("warning: --build applies only to local .appspec; package run uses the repository version");
+        }
         return cmd_run_package(
             spec,
             from,
@@ -1112,8 +1140,13 @@ fn cmd_run(
     }
     let spec_path = Path::new(spec);
     match spec_kind(spec_path)? {
-        SpecKind::App => cmd_run_app(spec_path),
-        SpecKind::Bundle => cmd_run_bundle(spec_path),
+        SpecKind::App => cmd_run_app(spec_path, build),
+        SpecKind::Bundle => {
+            if build {
+                log("bundle: --build не требуется — bundle build сам обновляет SIF");
+            }
+            cmd_run_bundle(spec_path)
+        }
     }
 }
 
@@ -1925,7 +1958,7 @@ fn cmd_run_package(
     Ok(())
 }
 
-fn cmd_run_app(spec_path: &Path) -> Result<()> {
+fn cmd_run_app(spec_path: &Path, build: bool) -> Result<()> {
     let spec = load_spec(spec_path)?;
     let dir = spec_dir(spec_path);
     let name = &spec.package.name;
@@ -1939,22 +1972,46 @@ fn cmd_run_app(spec_path: &Path) -> Result<()> {
     // than SIF" warning on every run.
     cmd_gen_app(spec_path)?;
 
-    let launcher = dir.join(format!("run.{name}.sh"));
-
-    if sif.is_file() && dockerfile.is_file() {
-        let sif_mtime = fs::metadata(&sif)?.modified()?;
-        let df_mtime = fs::metadata(&dockerfile)?.modified()?;
-        if df_mtime > sif_mtime {
+    let stale = sif_needs_rebuild(spec_path, &sif, &dockerfile);
+    if build {
+        if !sif.is_file() {
             log(format!(
-                "WARNING: {} новее, чем {}.\n\
-                 \x20        Пересобери: appspec build -f {}",
-                dockerfile.display(),
-                sif.display(),
-                spec_path.display()
+                "run --build: SIF отсутствует — собираю {}",
+                sif.display()
             ));
+        } else if stale {
+            log(format!(
+                "run --build: spec/Dockerfile новее SIF — пересобираю {}",
+                sif.display()
+            ));
+        }
+        if !sif.is_file() || stale {
+            cmd_build_app(spec_path, false)?;
         }
     }
 
+    if !sif.is_file() {
+        bail!(
+            "SIF не найден: {}\nСобери: appspec build {}\nИли: appspec run --build {}",
+            sif.display(),
+            spec_path.display(),
+            spec_path.display()
+        );
+    }
+
+    if sif_needs_rebuild(spec_path, &sif, &dockerfile) {
+        log(format!(
+            "WARNING: {} новее, чем {}.\n\
+             \x20        Запускаю устаревший SIF. Пересобери: appspec build -f {}\n\
+             \x20        или одной командой: appspec run --build {}",
+            dockerfile.display(),
+            sif.display(),
+            spec_path.display(),
+            spec_path.display()
+        ));
+    }
+
+    let launcher = dir.join(format!("run.{name}.sh"));
     log(format!("Running {}", launcher.display()));
     let status = Command::new("/bin/sh")
         .arg(&launcher)
@@ -2162,4 +2219,39 @@ fn cmd_ipfs_publish(spec_path: &Path, no_pin: bool) -> Result<()> {
     let cid = install::ipfs_publish(&sif, !no_pin)?;
     println!("{cid}");
     Ok(())
+}
+
+#[cfg(test)]
+mod freshness_tests {
+    use super::sif_needs_rebuild;
+    use std::fs;
+    use std::time::Duration;
+
+    #[test]
+    fn sif_freshness_tracks_spec_and_dockerfile() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let spec = tmp.path().join("app.appspec");
+        let df = tmp.path().join("Dockerfile.app");
+        let sif = tmp.path().join("app.sif");
+
+        assert!(sif_needs_rebuild(&spec, &sif, &df), "missing SIF is stale");
+
+        fs::write(&spec, "spec").unwrap();
+        fs::write(&df, "dockerfile").unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        fs::write(&sif, "sif").unwrap();
+        assert!(!sif_needs_rebuild(&spec, &sif, &df));
+
+        std::thread::sleep(Duration::from_millis(1100));
+        fs::write(&spec, "spec v2").unwrap();
+        assert!(sif_needs_rebuild(&spec, &sif, &df));
+
+        std::thread::sleep(Duration::from_millis(1100));
+        fs::write(&sif, "sif v2").unwrap();
+        assert!(!sif_needs_rebuild(&spec, &sif, &df));
+
+        std::thread::sleep(Duration::from_millis(1100));
+        fs::write(&df, "dockerfile v2").unwrap();
+        assert!(sif_needs_rebuild(&spec, &sif, &df));
+    }
 }

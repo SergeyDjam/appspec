@@ -32,6 +32,7 @@ Electron-приложений (`opencode-desktop`, VSCodium, Joplin и т.п.).
 | Пустые квадраты вместо текста | нет шрифтов/fontconfig | шаблон `electron` ставит `fonts-dejavu-core`; можно добавить свои шрифты |
 | `ERR_FILE_NOT_FOUND` у extension host (VSCodium) | не скопирован `/usr/share/codium` или неполный payload | include `/usr/share/codium`; не выкидывать ресурсы из `.deb` |
 | Запускается старый setup/entry | `appspec run` переиспользует старый `run.NAME.sh` | обновить appspec (0.6.31+); вручную `rm -f run.NAME.sh && appspec gen ...` |
+| Запускается старый SIF после правки спека | `run` не собирал SIF | `appspec run --build NAME.appspec` (0.6.32+) |
 
 ## Шаблон `electron`
 

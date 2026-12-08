@@ -142,7 +142,7 @@ See [`docs/repo.md`](docs/repo.md) for details.
 |---------|-------------|
 | `gen SPEC` | Generate Dockerfile and run script |
 | `build SPEC [-f]` | gen + image build + SIF |
-| `run SPEC` | Run launcher (SIF or bundle) |
+| `run SPEC [--build]` | Run launcher; `--build` rebuilds a stale/missing SIF first |
 | `stop SPEC` | Stop instance left by `persist = true` |
 | `all SPEC [-f]` | build + run |
 | `clean SPEC` | Remove Dockerfile, launcher, SIF, tar, cache |

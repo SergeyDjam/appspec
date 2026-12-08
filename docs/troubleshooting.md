@@ -328,10 +328,20 @@ appspec run, а вручную, имя могло быть другим.
 
 ## appspec run не пересобирает SIF
 
-Поведение по умолчанию. run не вызывает build. Если Dockerfile новее
-SIF, выводится WARNING, но сборка не запускается.
+С 0.6.32 `appspec build` сам пересобирает SIF, если `.appspec` или
+`Dockerfile` новее SIF (без `-f`). `appspec run` по умолчанию всё ещё
+только предупреждает и запускает существующий SIF.
 
 Решение.
+
+~~~
+appspec run --build foo.appspec
+~~~
+
+`--build` пересоберёт SIF, если он отсутствует или устарел, и только
+потом запустит launcher.
+
+Явная пересборка:
 
 ~~~
 appspec build -f foo.appspec
