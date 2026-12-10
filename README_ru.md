@@ -143,9 +143,9 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 | `run SPEC [--build]` | Запустить launcher; `--build` сначала пересобирает устаревший/отсутствующий SIF |
 | `stop SPEC` | Остановить instance от `persist = true` |
 | `all SPEC [-f]` | build + run |
-| `ps [--json]` | Показать запущенные Apptainer instances |
-| `cache ls [--kind K] [--json]` | Показать кеш run/bundles/icons |
-| `cache clean [--kind K] [--dry-run] [--force]` | Очистить кеш |
+| `ps [--json] [--processes]` | Показать instance'ы и host-процессы |
+| `cache ls [--kind K] [--sort S] [--paths] [--json]` | Показать кеш |
+| `cache clean [--kind K] [--older-than D] [--name N] [--min-size S] [--dry-run] [--force]` | Очистить кеш |
 | `clean SPEC` | Удалить Dockerfile, launcher, SIF, tar, кэш |
 | `install SPEC` | Установить SIF + launcher + .desktop |
 | `uninstall SPEC` | Удалить всё из манифеста |
@@ -157,16 +157,25 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 ## Запущенные контейнеры и кеш
 
 ~~~sh
-appspec ps                 # apptainer instance list
-appspec ps --json          # то же в JSON
+appspec ps                      # apptainer instance list
+appspec ps --json               # то же в JSON
+appspec ps --processes          # + host-процессы apptainer/singularity
 
-appspec cache ls           # run + bundles + icons, с размерами
+appspec cache ls                # run + bundles + icons, с размерами
 appspec cache ls --kind bundles --json
+appspec cache ls --sort age --paths
 
 appspec cache clean --dry-run
 appspec cache clean --kind run
-appspec cache clean --force   # включая bundles, даже если instance'ы запущены
+appspec cache clean --older-than 7d
+appspec cache clean --name vscodium --dry-run
+appspec cache clean --min-size 100M
+appspec cache clean --force     # включая bundles при запущенных instance'ах
 ~~~
+
+Без `--older-than`/`--name`/`--min-size` команда `cache clean` удаляет
+выбранные кеши целиком. С фильтрами удаляются только подходящие
+top-level-записи (launcher'ы, bundle-каталоги, иконки).
 
 Расположение кеша:
 

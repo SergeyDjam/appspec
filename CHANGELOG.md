@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.35] - 2026-12-10
+
+### Fixed
+
+- **`repo publish --ipns` / `--pin-all` did not pin `index.json`.**
+  The index was added with `--pin=false` unless `--pin` was passed, so
+  `ipfs repo gc` removed the block referenced by the IPNS record. The
+  package blobs were pinned, but the published index disappeared.
+  `--ipns` and `--pin-all` now always pin the index file, and a normal
+  `publish --ipns` is safe against `ipfs repo gc`.
+- Updated the publish/pinning documentation:
+  - `--pin-all` is the opt-in way to pin package blobs (since 0.5.2);
+  - `--ipns` pins the index itself;
+  - added a troubleshooting section for “IPNS resolves but content was
+    GC'd”.
+- **`repo pin` progress is ordered.** Parallel workers now buffer per-package
+  output and flush it as `1, 2, 3, …`, so bundle/manifest sublines stay with
+  their package and no longer interleave or jump backwards.
+
+## [0.6.34] - 2026-12-09
+
+### Added
+
+- **`appspec ps --processes`** — additionally show host processes whose
+  command line contains `apptainer`/`singularity` (pid, elapsed time,
+  command). `ps --json --processes` returns `{ "instances": …,
+  "processes": […] }`.
+- **`appspec cache ls --sort size|age|name`** and **`--paths`**; the
+  default table now shows entry names instead of full paths.
+- **Filtered `appspec cache clean`:**
+  - `--older-than 30s|15m|12h|7d|2w`;
+  - `--name SUBSTRING`;
+  - `--min-size 100|10K|500M|2G`.
+  Without filters the selected cache roots are removed entirely; with
+  filters only matching top-level entries are removed.
+
+### Changed
+
+- Bundle-cache running-instance protection now checks whether the actual
+  removal targets live under the bundle cache, so cleaning only `run` or
+  `icons` entries is not blocked by running instances.
+
 ## [0.6.33] - 2026-12-08
 
 ### Added

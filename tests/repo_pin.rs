@@ -574,3 +574,50 @@ fn repo_pin_pins_local_file() {
         "should not call pin add when blob file exists, got:\n{log}"
     );
 }
+
+/// Parallel workers must still print progress in package-index order.
+#[test]
+fn repo_pin_progress_lines_are_ordered() {
+    let _g = lock_env();
+    let mock = IpfsMock::new();
+    mock.set_env();
+    std::env::set_var("MOCK_IPFS_ADD_CID", "bafkreiprogindex");
+
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("repo");
+    init_repo(&root);
+    for i in 0..8 {
+        add_pkg(
+            &root,
+            &format!("pkg{i}"),
+            "0.0.1-1",
+            format!("blob-{i}").as_bytes(),
+            None,
+        );
+    }
+    write_index(&root, serde_json::json!({}));
+
+    let out = appspec()
+        .args([
+            "repo",
+            "pin",
+            "--jobs",
+            "8",
+            "--root",
+            root.to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let nums: Vec<usize> = stderr
+        .lines()
+        .filter_map(|l| {
+            let rest = l.trim_start().strip_prefix('[')?;
+            rest.split('/').next()?.parse().ok()
+        })
+        .collect();
+    assert_eq!(nums, (1..=8).collect::<Vec<_>>(), "stderr:\n{stderr}");
+}

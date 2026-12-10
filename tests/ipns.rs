@@ -211,6 +211,43 @@ fn publish_with_ipns_updates_server_config() {
         log.contains("name publish --key appspec-test /ipfs/bafkreitestidx"),
         "unexpected ipfs calls:\n{log}"
     );
+    assert!(
+        log.lines()
+            .any(|l| l.contains("add --pin=true") && l.contains("index.json")),
+        "index.json must be pinned for --ipns (otherwise ipfs gc removes it):\n{log}"
+    );
+}
+
+#[test]
+fn publish_pin_all_pins_index() {
+    let _g = lock_env();
+    let mock = IpfsMock::new();
+    mock.set_env();
+    std::env::set_var("MOCK_IPFS_CID", "bafkreipinallindex");
+
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("repo");
+    let sc = tmp.path().join("repo-server.toml");
+    make_repo(&root);
+    write_server_config(&sc, &root, None);
+
+    appspec()
+        .args([
+            "repo",
+            "publish",
+            "--config",
+            sc.to_str().unwrap(),
+            "--pin-all",
+        ])
+        .assert()
+        .success();
+
+    let log = mock.read_log();
+    assert!(
+        log.lines()
+            .any(|l| l.contains("add --pin=true") && l.contains("index.json")),
+        "--pin-all must pin index.json too:\n{log}"
+    );
 }
 
 #[test]

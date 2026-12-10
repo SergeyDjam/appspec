@@ -729,10 +729,38 @@ appspec repo ls foo --repo <source>
 **Решение (на стороне publisher).**
 
 ```sh
-appspec repo publish --ipns    # 0.5.0 auto-pins all blobs
-appspec repo sign              # если index был подписан
-appspec repo publish --ipns    # опубликовать подписанный
+appspec repo publish --ipns --pin-all   # запинить блобы + индекс и опубликовать
+appspec repo sign                       # если index был подписан
+appspec repo publish --ipns --pin-all   # опубликовать подписанный индекс
 ```
+
+## IPNS резолвится, но контент исчезает после `ipfs repo gc`
+
+**Симптом.** `ipns name resolve` возвращает CID, но `ipfs cat`/gateway
+отдают `block was not found locally`/timeout; у публикатора в
+`ipfs block stat` — «block not found». После `ipfs repo gc` пропали
+данные.
+
+**Причина.** В версиях до 0.6.35 `repo publish --ipns` (и `--pin-all`)
+добавлял `index.json` с `--pin=false`, поэтому IPNS указывал на
+**незапиненный** блок. `ipfs repo gc` удалял его, хотя SIF-блобы могли
+остаться pinned. Исправлено в 0.6.35: `--ipns` и `--pin-all` всегда
+пинят сам индекс.
+
+**Решение.** Обновить appspec и переопубликовать индекс:
+
+```sh
+appspec repo publish --ipns --pin-all
+```
+
+Если `--pin-all` не нужен, достаточно `appspec repo publish --ipns` —
+индекс будет запинен автоматически. Проверка:
+
+```sh
+ipfs pin ls --type=recursive | grep <index-cid>
+ipfs cat <index-cid> >/dev/null && echo index-ok
+```
+
 
 ## `appspec run foo` → `signature required: index.json is not signed`
 

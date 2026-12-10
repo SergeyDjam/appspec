@@ -11,10 +11,10 @@
 //! Progress on stderr, `--quiet` suppresses.
 
 use anyhow::{anyhow, Result};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
@@ -65,8 +65,15 @@ fn format_eta(idx: usize, total: usize, elapsed_ms: u128) -> String {
     format!(" ETA~{}s", eta_s)
 }
 
+macro_rules! pushline {
+    ($s:expr, $($arg:tt)*) => {
+        $s.lines.push(format!($($arg)*))
+    };
+}
+
 #[derive(Default)]
 struct PerEntry {
+    lines: Vec<String>,
     added: usize,
     pinned_new: usize,
     already_pinned: usize,
@@ -104,7 +111,7 @@ fn add_from_blob(
                 if actual != exp {
                     s.failed = 1;
                     if opts.progress {
-                        eprintln!(
+                        pushline!(s,
                             "[{}/{}] {} — FAILED: ipfs add returned {} but meta.ipfs_cid is {} \
                              (corrupted blob or stale index; run `appspec repo reindex --backfill-cid`?)",
                             idx, total, label, actual, exp
@@ -120,7 +127,14 @@ fn add_from_blob(
                         if let Err(e) = util::atomic_write(meta_path, &bytes) {
                             s.failed = 1;
                             if opts.progress {
-                                eprintln!("[{}/{}] {} — write failed: {:#}", idx, total, label, e);
+                                pushline!(
+                                    s,
+                                    "[{}/{}] {} — write failed: {:#}",
+                                    idx,
+                                    total,
+                                    label,
+                                    e
+                                );
                             }
                             return s;
                         }
@@ -128,7 +142,14 @@ fn add_from_blob(
                     Err(e) => {
                         s.failed = 1;
                         if opts.progress {
-                            eprintln!("[{}/{}] {} — serialize failed: {:#}", idx, total, label, e);
+                            pushline!(
+                                s,
+                                "[{}/{}] {} — serialize failed: {:#}",
+                                idx,
+                                total,
+                                label,
+                                e
+                            );
                         }
                         return s;
                     }
@@ -136,7 +157,8 @@ fn add_from_blob(
             }
             s.added = 1;
             if opts.progress {
-                eprintln!(
+                pushline!(
+                    s,
                     "[{}/{}] {} — OK {} ({}ms){}",
                     idx,
                     total,
@@ -150,7 +172,7 @@ fn add_from_blob(
         Err(e) => {
             s.failed = 1;
             if opts.progress {
-                eprintln!("[{}/{}] {} — FAILED: {:#}", idx, total, label, e);
+                pushline!(s, "[{}/{}] {} — FAILED: {:#}", idx, total, label, e);
             }
         }
     }
@@ -175,14 +197,14 @@ fn pin_bundle_artifact(
         if pinned_set.contains(exp) {
             s.already_pinned += 1;
             if opts.progress {
-                eprintln!("{} — already pinned ({})", prefix, short(exp));
+                pushline!(s, "{} — already pinned ({})", prefix, short(exp));
             }
             return None;
         }
         if blob.is_file() {
             if opts.dry_run {
                 if opts.progress {
-                    eprintln!("{} — would add+pin (local file)", prefix);
+                    pushline!(s, "{} — would add+pin (local file)", prefix);
                 }
                 return None;
             }
@@ -190,14 +212,15 @@ fn pin_bundle_artifact(
                 Ok(actual) if actual == exp => {
                     s.added += 1;
                     if opts.progress {
-                        eprintln!("{} — OK {}", prefix, short(&actual));
+                        pushline!(s, "{} — OK {}", prefix, short(&actual));
                     }
                     None
                 }
                 Ok(actual) => {
                     s.failed += 1;
                     if opts.progress {
-                        eprintln!(
+                        pushline!(
+                            s,
                             "{} — FAILED: ipfs add returned {} but meta cid is {}",
                             prefix,
                             short(&actual),
@@ -209,7 +232,7 @@ fn pin_bundle_artifact(
                 Err(e) => {
                     s.failed += 1;
                     if opts.progress {
-                        eprintln!("{} — FAILED: {:#}", prefix, e);
+                        pushline!(s, "{} — FAILED: {:#}", prefix, e);
                     }
                     None
                 }
@@ -219,7 +242,8 @@ fn pin_bundle_artifact(
             if !is_local && !opts.dht {
                 s.skipped_not_local += 1;
                 if opts.progress {
-                    eprintln!(
+                    pushline!(
+                        s,
                         "{} — SKIP not local (no blob file; use --dht), cid {}",
                         prefix,
                         short(exp)
@@ -229,7 +253,8 @@ fn pin_bundle_artifact(
             }
             if opts.dry_run {
                 if opts.progress {
-                    eprintln!(
+                    pushline!(
+                        s,
                         "{} — would pin ({}), timeout {}s",
                         prefix,
                         if is_local { "local" } else { "DHT" },
@@ -242,19 +267,19 @@ fn pin_bundle_artifact(
                 Ok(()) => {
                     s.pinned_new += 1;
                     if opts.progress {
-                        eprintln!("{} — pinned ({}s)", prefix, eta);
+                        pushline!(s, "{} — pinned ({}s)", prefix, eta);
                     }
                 }
                 Err(e) if format!("{e:#}").contains("timed out") => {
                     s.timed_out += 1;
                     if opts.progress {
-                        eprintln!("{} — TIMEOUT {}s, skip", prefix, opts.pin_timeout_secs);
+                        pushline!(s, "{} — TIMEOUT {}s, skip", prefix, opts.pin_timeout_secs);
                     }
                 }
                 Err(e) => {
                     s.failed += 1;
                     if opts.progress {
-                        eprintln!("{} — FAILED: {:#}", prefix, e);
+                        pushline!(s, "{} — FAILED: {:#}", prefix, e);
                     }
                 }
             }
@@ -264,13 +289,13 @@ fn pin_bundle_artifact(
         if !blob.is_file() {
             s.missing_blob += 1;
             if opts.progress {
-                eprintln!("{} — MISSING blob {}", prefix, blob.display());
+                pushline!(s, "{} — MISSING blob {}", prefix, blob.display());
             }
             return None;
         }
         if opts.dry_run {
             if opts.progress {
-                eprintln!("{} — would add+pin (local file)", prefix);
+                pushline!(s, "{} — would add+pin (local file)", prefix);
             }
             return None;
         }
@@ -278,14 +303,14 @@ fn pin_bundle_artifact(
             Ok(actual) => {
                 s.added += 1;
                 if opts.progress {
-                    eprintln!("{} — OK {} {}", prefix, short(&actual), eta);
+                    pushline!(s, "{} — OK {} {}", prefix, short(&actual), eta);
                 }
                 Some(actual)
             }
             Err(e) => {
                 s.failed += 1;
                 if opts.progress {
-                    eprintln!("{} — FAILED: {:#}", prefix, e);
+                    pushline!(s, "{} — FAILED: {:#}", prefix, e);
                 }
                 None
             }
@@ -314,9 +339,12 @@ fn pin_bundle_one(
     let new_bundle = if bundle_sha.is_empty() {
         s.missing_blob += 1;
         if opts.progress {
-            eprintln!(
+            pushline!(
+                s,
                 "[{}/{}] {} [bundle] — missing bundle_sha256",
-                idx, total, label
+                idx,
+                total,
+                label
             );
         }
         None
@@ -337,9 +365,12 @@ fn pin_bundle_one(
     let new_manifest = if manifest_sha.is_empty() {
         s.missing_blob += 1;
         if opts.progress {
-            eprintln!(
+            pushline!(
+                s,
                 "[{}/{}] {} [manifest] — missing manifest_sha256",
-                idx, total, label
+                idx,
+                total,
+                label
             );
         }
         None
@@ -371,14 +402,21 @@ fn pin_bundle_one(
                 if let Err(e) = util::atomic_write(meta_path, &bytes) {
                     s.failed += 1;
                     if opts.progress {
-                        eprintln!("[{}/{}] {} — write failed: {:#}", idx, total, label, e);
+                        pushline!(s, "[{}/{}] {} — write failed: {:#}", idx, total, label, e);
                     }
                 }
             }
             Err(e) => {
                 s.failed += 1;
                 if opts.progress {
-                    eprintln!("[{}/{}] {} — serialize failed: {:#}", idx, total, label, e);
+                    pushline!(
+                        s,
+                        "[{}/{}] {} — serialize failed: {:#}",
+                        idx,
+                        total,
+                        label,
+                        e
+                    );
                 }
             }
         }
@@ -412,7 +450,8 @@ fn pin_one(
     if meta.ipfs_cid.is_none() {
         if !blob.is_file() {
             if opts.progress {
-                eprintln!(
+                pushline!(
+                    s,
                     "[{}/{}] {} — MISSING blob {}",
                     idx,
                     total,
@@ -425,14 +464,24 @@ fn pin_one(
         }
         if opts.dry_run {
             if opts.progress {
-                eprintln!("[{}/{}] {} — would add+pin (local file)", idx, total, label);
+                pushline!(
+                    s,
+                    "[{}/{}] {} — would add+pin (local file)",
+                    idx,
+                    total,
+                    label
+                );
             }
             return s;
         }
         if opts.progress {
-            eprintln!(
+            pushline!(
+                s,
                 "[{}/{}] {} — add+pin (local file){}",
-                idx, total, label, eta
+                idx,
+                total,
+                label,
+                eta
             );
         }
         return add_from_blob(&blob, meta_path, meta, None, opts, idx, total, &label, &eta);
@@ -446,7 +495,7 @@ fn pin_one(
     if pinned_set.contains(&cid) {
         s.already_pinned = 1;
         if opts.progress {
-            eprintln!("[{}/{}] {} — already pinned ({})", idx, total, label, sc);
+            pushline!(s, "[{}/{}] {} — already pinned ({})", idx, total, label, sc);
         }
         return s;
     }
@@ -455,14 +504,24 @@ fn pin_one(
     if blob.is_file() {
         if opts.dry_run {
             if opts.progress {
-                eprintln!("[{}/{}] {} — would add+pin (local file)", idx, total, label);
+                pushline!(
+                    s,
+                    "[{}/{}] {} — would add+pin (local file)",
+                    idx,
+                    total,
+                    label
+                );
             }
             return s;
         }
         if opts.progress {
-            eprintln!(
+            pushline!(
+                s,
                 "[{}/{}] {} — add+pin (local file){}",
-                idx, total, label, eta
+                idx,
+                total,
+                label,
+                eta
             );
         }
         return add_from_blob(
@@ -485,10 +544,14 @@ fn pin_one(
     if !is_local && !opts.dht {
         s.skipped_not_local = 1;
         if opts.progress {
-            eprintln!(
+            pushline!(
+                s,
                 "[{}/{}] {} — SKIP not local (no blob file, block not in blockstore; \
                  use --dht or `appspec build`), cid {}",
-                idx, total, label, sc
+                idx,
+                total,
+                label,
+                sc
             );
         }
         return s;
@@ -496,23 +559,38 @@ fn pin_one(
 
     if opts.dry_run {
         if opts.progress {
-            eprintln!(
+            pushline!(
+                s,
                 "[{}/{}] {} — would pin ({}), timeout {}s, cid {}",
-                idx, total, label, hint, opts.pin_timeout_secs, sc
+                idx,
+                total,
+                label,
+                hint,
+                opts.pin_timeout_secs,
+                sc
             );
         }
         return s;
     }
 
     if opts.progress {
-        eprintln!("[{}/{}] {} — pin add ({}){}", idx, total, label, hint, eta);
+        pushline!(
+            s,
+            "[{}/{}] {} — pin add ({}){}",
+            idx,
+            total,
+            label,
+            hint,
+            eta
+        );
     }
     let t = Instant::now();
     match ipfs::pin_with_timeout(&cid, opts.pin_timeout_secs) {
         Ok(()) => {
             s.pinned_new = 1;
             if opts.progress {
-                eprintln!(
+                pushline!(
+                    s,
                     "[{}/{}] {} — OK ({}s)",
                     idx,
                     total,
@@ -526,15 +604,19 @@ fn pin_one(
             if msg.contains("timed out") {
                 s.timed_out = 1;
                 if opts.progress {
-                    eprintln!(
+                    pushline!(
+                        s,
                         "[{}/{}] {} — TIMEOUT {}s, skip",
-                        idx, total, label, opts.pin_timeout_secs
+                        idx,
+                        total,
+                        label,
+                        opts.pin_timeout_secs
                     );
                 }
             } else {
                 s.failed = 1;
                 if opts.progress {
-                    eprintln!("[{}/{}] {} — FAILED: {}", idx, total, label, msg);
+                    pushline!(s, "[{}/{}] {} — FAILED: {}", idx, total, label, msg);
                 }
             }
         }
@@ -615,6 +697,7 @@ pub fn pin_all(root: &RepoRoot, opts: &PinOpts) -> Result<PinStats> {
     }));
     let opts_arc = Arc::new(opts.clone());
     let start_all = Instant::now();
+    let (tx, rx) = mpsc::channel::<(usize, Vec<String>)>();
 
     let mut handles: Vec<thread::JoinHandle<Result<()>>> = Vec::with_capacity(width);
     for _ in 0..width {
@@ -624,6 +707,7 @@ pub fn pin_all(root: &RepoRoot, opts: &PinOpts) -> Result<PinStats> {
         let rp = root_path.clone();
         let o = Arc::clone(&opts_arc);
         let ps = Arc::clone(&pinned_arc);
+        let tx = tx.clone();
         handles.push(thread::spawn(move || -> Result<()> {
             loop {
                 let item = {
@@ -635,7 +719,9 @@ pub fn pin_all(root: &RepoRoot, opts: &PinOpts) -> Result<PinStats> {
                 };
                 let i = d.fetch_add(1, Ordering::SeqCst) + 1;
                 let elapsed_ms = start_all.elapsed().as_millis();
-                let one = pin_one(&rp, &meta_path, &meta, &o, i, total, elapsed_ms, &ps);
+                let mut one = pin_one(&rp, &meta_path, &meta, &o, i, total, elapsed_ms, &ps);
+                let lines = std::mem::take(&mut one.lines);
+                let _ = tx.send((i, lines));
                 let mut guard = a.lock().map_err(|_| anyhow!("stats lock"))?;
                 guard.added += one.added;
                 guard.pinned_new += one.pinned_new;
@@ -648,8 +734,33 @@ pub fn pin_all(root: &RepoRoot, opts: &PinOpts) -> Result<PinStats> {
             Ok(())
         }));
     }
+    drop(tx);
+
+    // Workers run in parallel, but progress must be ordered by package index:
+    // buffer completed lines and flush 1, 2, 3, … as they arrive.
+    let mut pending: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut next = 1usize;
+    while next <= total {
+        let Ok((i, lines)) = rx.recv() else {
+            break;
+        };
+        pending.insert(i, lines);
+        while let Some(lines) = pending.remove(&next) {
+            for line in lines {
+                eprintln!("{line}");
+            }
+            next += 1;
+        }
+    }
+
     for h in handles {
         h.join().map_err(|_| anyhow!("pin worker panicked"))??;
+    }
+    // Flush anything left if a worker stopped early (defensive).
+    for (_, lines) in pending {
+        for line in lines {
+            eprintln!("{line}");
+        }
     }
 
     let result = Arc::try_unwrap(agg)
