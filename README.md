@@ -145,9 +145,9 @@ See [`docs/repo.md`](docs/repo.md) for details.
 | `run SPEC [--build]` | Run launcher; `--build` rebuilds a stale/missing SIF first |
 | `stop SPEC` | Stop instance left by `persist = true` |
 | `all SPEC [-f]` | build + run |
-| `ps [--json]` | Show running Apptainer instances |
-| `cache ls [--kind K] [--json]` | List run/bundles/icons cache entries |
-| `cache clean [--kind K] [--dry-run] [--force]` | Remove cache entries |
+| `ps [--json] [--processes]` | Show running Apptainer instances and host processes |
+| `cache ls [--kind K] [--sort S] [--paths] [--json]` | List cache entries |
+| `cache clean [--kind K] [--older-than D] [--name N] [--min-size S] [--dry-run] [--force]` | Remove cache entries |
 | `clean SPEC` | Remove Dockerfile, launcher, SIF, tar, cache |
 | `install SPEC` | Install SIF + launcher + .desktop |
 | `uninstall SPEC` | Remove everything from the manifest |
@@ -159,16 +159,25 @@ See [`docs/repo.md`](docs/repo.md) for details.
 ## Running instances and cache
 
 ~~~sh
-appspec ps                 # apptainer instance list
-appspec ps --json          # same, JSON
+appspec ps                      # apptainer instance list
+appspec ps --json               # то же в JSON
+appspec ps --processes          # + host-процессы apptainer/singularity
 
-appspec cache ls           # run + bundles + icons, with sizes
+appspec cache ls                # run + bundles + icons, с размерами
 appspec cache ls --kind bundles --json
+appspec cache ls --sort age --paths
 
 appspec cache clean --dry-run
 appspec cache clean --kind run
-appspec cache clean --force   # bundles too, even if instances are running
+appspec cache clean --older-than 7d
+appspec cache clean --name vscodium --dry-run
+appspec cache clean --min-size 100M
+appspec cache clean --force     # bundles даже при запущенных instance'ах
 ~~~
+
+Without `--older-than`/`--name`/`--min-size`, `cache clean` removes the
+selected cache roots entirely. With filters it removes only matching
+top-level entries (launchers, bundle dirs, icons).
 
 Cache locations:
 

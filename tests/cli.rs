@@ -474,6 +474,15 @@ exit 1
     )
     .unwrap();
     fs::set_permissions(&apptainer, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let ps = bin.join("ps");
+    fs::write(
+        &ps,
+        "#!/bin/sh\nprintf '123 42 apptainer exec /tmp/demo.sif /bin/true\\n'\nprintf '124 5 /bin/sh /tmp/other\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ps, fs::Permissions::from_mode(0o755)).unwrap();
+
     let path = format!(
         "{}:{}",
         bin.display(),
@@ -494,6 +503,22 @@ exit 1
         .assert()
         .success()
         .stdout(predicate::str::contains("\"instances\""));
+
+    appspec()
+        .env("PATH", &path)
+        .args(["ps", "--processes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("apptainer exec"))
+        .stdout(predicate::str::contains("123"));
+
+    appspec()
+        .env("PATH", &path)
+        .args(["ps", "--json", "--processes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"processes\""))
+        .stdout(predicate::str::contains("\"pid\": 123"));
 }
 
 #[test]
@@ -560,4 +585,66 @@ fn cache_ls_and_clean_cover_run_bundles_and_icons() {
     assert!(!cache.join("appspec/icons").exists());
     // Persistent bundle state must survive cache cleaning.
     assert!(data.join("appspec/bundles/b1/state").is_file());
+}
+
+#[test]
+fn cache_clean_filters_by_age_name_and_size() {
+    use std::time::Duration;
+
+    let dir = TempDir::new().unwrap();
+    let cache = dir.path().join("cache");
+    let root = cache.join("appspec/run");
+    fs::create_dir_all(&root).unwrap();
+
+    fs::write(root.join("old-big"), vec![b'x'; 200]).unwrap();
+    fs::write(root.join("old-small"), b"x").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    fs::write(root.join("new-big"), vec![b'y'; 200]).unwrap();
+
+    let mut cmd = appspec();
+    cmd.env("XDG_CACHE_HOME", &cache)
+        .env("HOME", dir.path())
+        .args([
+            "cache",
+            "clean",
+            "--kind",
+            "run",
+            "--older-than",
+            "1s",
+            "--dry-run",
+        ]);
+    cmd.assert()
+        .success()
+        .stdout(predicate::str::contains("old-big"))
+        .stdout(predicate::str::contains("old-small"))
+        .stdout(predicate::str::contains("new-big").not());
+
+    let mut cmd = appspec();
+    cmd.env("XDG_CACHE_HOME", &cache)
+        .env("HOME", dir.path())
+        .args(["cache", "clean", "--kind", "run", "--older-than", "1s"]);
+    cmd.assert().success();
+    assert!(!root.join("old-big").exists());
+    assert!(!root.join("old-small").exists());
+    assert!(root.join("new-big").exists());
+
+    fs::write(root.join("keep-me"), b"keep").unwrap();
+    fs::write(root.join("drop-me"), b"drop").unwrap();
+    let mut cmd = appspec();
+    cmd.env("XDG_CACHE_HOME", &cache)
+        .env("HOME", dir.path())
+        .args(["cache", "clean", "--kind", "run", "--name", "drop"]);
+    cmd.assert().success();
+    assert!(!root.join("drop-me").exists());
+    assert!(root.join("keep-me").exists());
+
+    fs::write(root.join("big"), vec![b'z'; 500]).unwrap();
+    fs::write(root.join("small"), b"z").unwrap();
+    let mut cmd = appspec();
+    cmd.env("XDG_CACHE_HOME", &cache)
+        .env("HOME", dir.path())
+        .args(["cache", "clean", "--kind", "run", "--min-size", "100"]);
+    cmd.assert().success();
+    assert!(!root.join("big").exists());
+    assert!(root.join("small").exists());
 }

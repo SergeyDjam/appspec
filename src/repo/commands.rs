@@ -1474,12 +1474,14 @@ pub fn verify(a: VerifyArgs) -> Result<i32> {
 
 #[derive(Debug, Args)]
 pub struct PublishIndexArgs {
+    /// Pin index.json to IPFS (also implied by --ipns/--pin-all).
     #[arg(long)]
     pub pin: bool,
     /// Deprecated (0.5.0). No-op; kept for CLI compatibility.
     #[arg(long, hide = true, conflicts_with = "pin_all")]
     pub no_pin: bool,
-    /// Pin all blobs before publishing (opt-in, 0.5.1).
+    /// Pin all package blobs before publishing (opt-in, 0.5.1).
+    /// The index itself is pinned automatically by --ipns/--pin-all.
     /// Equivalent to `appspec repo pin && appspec repo publish --ipns`.
     #[arg(long, conflicts_with = "no_pin")]
     pub pin_all: bool,
@@ -1661,7 +1663,13 @@ pub fn publish_index(a: PublishIndexArgs) -> Result<i32> {
         }
     }
 
-    let cid = super::ipfs::add_file(&index_path, a.pin)?;
+    // IPNS and --pin-all must keep the index itself pinned; otherwise
+    // `ipfs repo gc` removes the block the IPNS record points to.
+    let pin_index = a.pin || a.pin_all || want_ipns;
+    if !a.quiet && pin_index && !a.pin {
+        eprintln!("info: index will be pinned (--ipns/--pin-all)");
+    }
+    let cid = super::ipfs::add_file(&index_path, pin_index)?;
     super::ipfs::validate_cid(&cid)?;
 
     let cid_path = root.path.join("ipfs-index.cid");

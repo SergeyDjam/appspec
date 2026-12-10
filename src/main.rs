@@ -3,6 +3,7 @@ mod cache;
 mod icons;
 mod install;
 mod macros;
+mod ps;
 mod repo;
 mod spec;
 mod templates;
@@ -121,9 +122,12 @@ enum Cmd {
 
     /// Показать запущенные Apptainer instances
     Ps {
-        /// JSON-вывод `apptainer instance list --json`
+        /// JSON-вывод
         #[arg(long)]
         json: bool,
+        /// Показать также host-процессы apptainer/singularity
+        #[arg(long)]
+        processes: bool,
     },
 
     /// Просмотр и очистка кеша (run, bundles, icons)
@@ -279,7 +283,7 @@ fn main() {
         }
         Cmd::Clean { spec, purge } => cmd_clean(&spec, purge).map(|_| 0),
 
-        Cmd::Ps { json } => cmd_ps(json).map(|_| 0),
+        Cmd::Ps { json, processes } => ps::run(json, processes),
         Cmd::Cache { cmd } => cache::run(cmd),
 
         Cmd::Install {
@@ -2120,27 +2124,6 @@ fn stop_bundle_base_instances(name: &str) {
                 .status();
         }
     }
-}
-
-/// Показать запущенные Apptainer instances.
-fn cmd_ps(json: bool) -> Result<()> {
-    if !which("apptainer") {
-        bail!("apptainer not found in PATH");
-    }
-    let mut cmd = Command::new("apptainer");
-    cmd.args(["instance", "list"]);
-    if json {
-        cmd.arg("--json");
-    }
-    let out = cmd.output().context("running `apptainer instance list`")?;
-    if !out.status.success() {
-        bail!(
-            "`apptainer instance list` failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    print!("{}", String::from_utf8_lossy(&out.stdout));
-    Ok(())
 }
 
 /// Остановить instance, оставленный `appspec run` в режиме persist.

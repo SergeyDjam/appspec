@@ -594,20 +594,28 @@ Blob кешируется в `blobs/sha256/<ab>/<…>`, spec — в
 `packages/<name>/<ver_key>/spec.appspec`. Launcher — в
 `~/.cache/appspec/run/run.<name>.<ver>.sh`.
 
-### Publish + auto-pin
+### Publish, IPNS and pinning
 
-`appspec repo publish --ipns` (0.5.0) **автоматически пинит** все блобы
-из `packages/`:
+`appspec repo publish --ipns`:
 
-1. `ipfs_cid = None` + блоб есть → `ipfs add --pin` → CID в `meta.json`.
-2. `ipfs_cid = Some` → `ipfs pin ls` → если не pinned, `ipfs pin add`.
-3. `reindex` → `index.json` получает все CID.
-4. Warning: «if previously signed, signature now invalid».
+1. собирает/подписывает `index.json` (если нужно);
+2. делает `ipfs add --pin index.json` — **сам индекс всегда pinned**,
+   иначе `ipfs repo gc` удалит блок, на который указывает IPNS;
+3. `ipfs name publish` обновляет IPNS.
 
-Флаг `--no-pin` — только публикация индекса, без пиннинга блобов
-(поведение 0.4.x).
+Пиннинг **пакетных блобов** с 0.5.2 — opt-in:
 
-После `publish --ipns` любой клиент:
+- `appspec repo publish --ipns --pin-all` — эквивалент
+  `repo pin && repo publish --ipns`: пинит все SIF/bundle/manifest-блобы,
+  пересобирает индекс и только потом публикует его;
+- без `--pin-all` публикуется только индекс, блобы должны быть запинены
+  заранее (`repo add --pin-ipfs` или `repo pin`);
+- `repo publish-index --pin` — явно запинить индекс без IPNS.
+
+После `publish --ipns --pin-all` можно безопасно запускать `ipfs repo gc`:
+индекс и пакетные блобы остаются pinned.
+
+После публикации любой клиент:
 
 ```sh
 appspec run foo:2.2.0 \
