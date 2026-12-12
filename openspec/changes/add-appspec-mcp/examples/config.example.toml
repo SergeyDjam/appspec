@@ -1,0 +1,87 @@
+# appspec-mcp — пример конфигурации.
+# Поиск: --config / APPSPEC_MCP_CONFIG -> ~/.config/appspec/mcp.toml
+#        -> /etc/appspec/mcp.toml -> defaults.
+# Приоритет: CLI > APPSPEC_MCP__... > TOML > defaults.
+
+schema = 1
+
+[mcp]
+name = "appspec-mcp"
+transports = ["stdio"]              # добавьте "http" для Streamable HTTP
+http_host = "127.0.0.1"
+http_port = 8300
+http_path = "/mcp"
+# bearer_token = { source = "env", value = "APPSPEC_MCP_TOKEN" }
+allowed_origins = []
+request_timeout_secs = 300
+max_response_bytes = 1048576
+log_level = "info"
+log_format = "text"
+redact = ["token", "password", "secret", "api_key"]
+
+[appspec]
+binary = "appspec"
+backend = "cli"                     # cli | lib (lib — после ADR-001 v2)
+cwd = "/config/legacy/home/projects/appspec/appspec-specs"
+allowed_roots = ["/config/legacy/home/projects/appspec"]
+engine = "auto"                     # auto | buildah | podman | docker
+build_timeout_secs = 3600
+run_timeout_secs = 600
+default_dry_run = true
+extra_env = {}
+
+[repo]
+# Не дублируем: используем штатный discovery appspec.
+server_config = "~/.config/appspec/repo-server.toml"
+client_config = "~/.config/appspec/repos.toml"
+default_profile = "local"
+allowed_roots = ["/var/lib/appspec/repo"]
+trusted_keys = []
+allow_unsigned = false
+http_timeout_secs = 30
+
+[ollama]
+enabled = false
+url = "http://127.0.0.1:11434"
+verify_on_start = true
+models = { planner = "qwen2.5:7b", explainer = "qwen2.5:7b", coder = "qwen2.5-coder:7b", agent = "qwen2.5:7b" }
+timeout_sec = 60
+max_tokens = 4096
+temperature = 0.2
+format = "json"                     # planner / explainer
+
+[agent]
+enabled = false                     # opt-in
+model = "qwen2.5:7b"
+supports_tools = true
+max_rounds = 12
+timeout_sec = 300
+max_tool_result_bytes = 32768
+repeat_limit = 2
+allow_write = false
+allowed_tools = ["appspec_health", "spec_*", "repo_ls", "repo_show",
+                 "repo_search", "build_plan", "bundle_inspect", "ps_list"]
+require_confirm = true
+state_dir = "~/.local/state/appspec-mcp/agents"
+audit_file = "~/.local/state/appspec-mcp/audit.jsonl"
+untrusted_input = "delimit_and_warn"
+
+[skills]
+enabled = true
+dirs = ["~/.config/appspec/mcp/skills", ".appspec/skills"]
+expose_as_prompts = true
+expose_as_resources = true
+max_skill_bytes = 262144
+allow_workflow_skills = false
+network_egress = false
+
+[jobs]
+enabled = true
+state_dir = "~/.local/state/appspec-mcp/jobs"
+
+[policy]
+enable_write = false
+destructive_require_confirm = true
+allowed_roots = ["/config/legacy/home/projects/appspec"]
+command_allowlist = ["appspec"]
+audit_writes = true

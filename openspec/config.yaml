@@ -1,0 +1,37 @@
+schema: spec-driven
+created: 2026-12-09
+context: |
+  Project: appspec — Rust CLI (v0.6.36) that turns declarative TOML specs
+  (`.appspec`) into Apptainer SIF images, composable bundles and a
+  content-addressed repository (index.json + meta.json + blobs, ed25519/JCS
+  signatures, HTTP/IPFS/IPNS/OCI transports).
+  A library façade (`appspec/src/lib.rs`) exposes typed spec parsing and
+  validation; `backend = "lib"` uses it for read-only spec tools.
+  Goal: appspec-mcp — an MCP workspace member (`appspec/mcp/`) exposing appspec as typed
+  tools, resources and prompts, with every tunable in one TOML config,
+  optional Ollama integration, stdio + Streamable HTTP transports,
+  file-based skills and an opt-in server-side agent mode.
+  appspec remains the ONLY executor of builds and repository mutations.
+  Current source of truth: appspec/Cargo.toml + appspec/CHANGELOG.md
+  (0.6.36, 2026-12-11). SUMMARY_AND_ROADMAP.md is an archived 18.11 snapshot.
+rules:
+  specs:
+    - Every requirement MUST be observable in MCP protocol output, config,
+      CLI exit status, or an audit/state file.
+    - Requirements MUST use MUST/SHALL/MUST NOT and contain at least one
+      GIVEN/WHEN/THEN scenario with concrete observable output.
+    - Write and destructive tools MUST be gated by policy and testable with
+      a mock backend; no tool may spawn an arbitrary shell.
+    - Tool schemas are part of the contract; changing a required argument
+      requires a new change proposal.
+    - Config keys, models, limits and paths are configuration, not code;
+      only MCP protocol constants (/mcp, /health, schema=1) stay in code.
+  tasks:
+    - Each task MUST reference a requirement ID or an acceptance criterion.
+    - Every capability MUST have a fixture-based test.
+  design:
+    - Reuse the rmcp/axum/tokio shape of ABF/abf-mcp and the tool-loop guards
+      of flipper-mcp; do not fork appspec source into the MCP crate.
+    - Prefer branch-by-abstraction: an AppspecBackend trait keeps the v1 CLI
+      adapter and the optional v2 appspec-core library interchangeable.
+    - No secret value may appear in config check, tool output or audit log.

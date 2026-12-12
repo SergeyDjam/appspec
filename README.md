@@ -155,6 +155,7 @@ See [`docs/repo.md`](docs/repo.md) for details.
 | `bundle {check,build,ls,add,remove,lock}` | Composable environments |
 | `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,export-oci}` | Local / remote SIF repository |
 | `completions <SHELL>` | Generate bash/zsh/fish/elvish/powershell completion |
+| `mcp [ARGS]` | Run the MCP server (`appspec-mcp`) |
 
 ## Running instances and cache
 
@@ -188,6 +189,20 @@ Cache locations:
 | icons | `$XDG_CACHE_HOME/appspec/icons` |
 
 `cache clean` never touches bundle persistent state (`$XDG_DATA_HOME/appspec/bundles`).
+
+## MCP server
+
+The MCP server lives in [`mcp/`](mcp/README.md) as a workspace member and
+reuses the `appspec` library API:
+
+```sh
+cargo build --release --workspace
+appspec mcp --config ~/.config/appspec/mcp.toml
+```
+
+`appspec mcp` is a thin wrapper that finds the sibling `appspec-mcp` binary
+(or one in `PATH`). It supports stdio (default) and Streamable HTTP; see
+[`mcp/README.md`](mcp/README.md) and [`openspec/`](openspec/README.md).
 
 ## Spec `*.appspec`
 
@@ -595,6 +610,7 @@ Unit tests inside `src/bundle/loader.rs`, `src/bundle/model.rs`,
 - [`docs/engines.md`](docs/engines.md) — buildah/podman/docker (Russian).
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) — common problems (Russian).
 - [`docs/repo.md`](docs/repo.md) — local and remote SIF repository (Russian).
+- [`docs/roadmap.md`](docs/roadmap.md) — remaining work: TUI, monitoring, embedded IPFS, network isolation, overlay networks (Russian).
 
 ## License
 

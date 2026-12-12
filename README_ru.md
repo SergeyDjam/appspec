@@ -153,6 +153,7 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 | `bundle {check,build,ls,add,remove,lock}` | Составные окружения |
 | `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,export-oci}` | Локальный / удалённый репозиторий SIF |
 | `completions <SHELL>` | Сгенерировать bash/zsh/fish/elvish/powershell-completion |
+| `mcp [ARGS]` | Запустить MCP-сервер (`appspec-mcp`) |
 
 ## Запущенные контейнеры и кеш
 
@@ -186,6 +187,20 @@ top-level-записи (launcher'ы, bundle-каталоги, иконки).
 | icons | `$XDG_CACHE_HOME/appspec/icons` |
 
 `cache clean` не трогает persistent state bundle (`$XDG_DATA_HOME/appspec/bundles`).
+
+## MCP-сервер
+
+MCP-сервер живёт в [`mcp/`](mcp/README.md) как workspace-член и использует
+библиотечный API `appspec`:
+
+```sh
+cargo build --release --workspace
+appspec mcp --config ~/.config/appspec/mcp.toml
+```
+
+`appspec mcp` — тонкая обёртка: находит соседний `appspec-mcp` или бинарь в
+`PATH`. Поддерживаются stdio (по умолчанию) и Streamable HTTP; подробности —
+[`mcp/README.md`](mcp/README.md) и [`openspec/`](openspec/README.md).
 
 ## Спека `*.appspec`
 
@@ -598,6 +613,7 @@ Unit-тесты внутри `src/bundle/loader.rs`, `src/bundle/model.rs`,
 - [`docs/engines.md`](docs/engines.md) — buildah/podman/docker.
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) — типичные проблемы.
 - [`docs/repo.md`](docs/repo.md) — локальный и удалённый репозиторий SIF.
+- [`docs/roadmap.md`](docs/roadmap.md) — оставшиеся задачи: TUI, мониторинг, встроенный IPFS, изоляция сети, overlay-сети.
 
 ## Лицензия
 

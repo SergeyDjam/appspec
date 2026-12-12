@@ -21,6 +21,7 @@ fn help_lists_all_commands() {
         .stdout(predicate::str::contains("clean"))
         .stdout(predicate::str::contains("ps"))
         .stdout(predicate::str::contains("cache"))
+        .stdout(predicate::str::contains("mcp"))
         .stdout(predicate::str::contains("install"))
         .stdout(predicate::str::contains("bundle"));
 }
@@ -447,6 +448,25 @@ cmd = ["/opt/Demo/demo", "--no-sandbox", "--disable-dev-shm-usage"]
     // The final image must not copy the whole builder rootfs.
     assert!(!df.contains("COPY --from=builder / /"));
     assert!(!df.contains("COPY --from=builder /bundle /"));
+}
+
+#[test]
+fn mcp_wrapper_dispatches_to_appspec_mcp() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let fake = dir.path().join("appspec-mcp");
+    fs::write(&fake, "#!/bin/sh\nprintf 'mcp-args:%s\\n' \"$*\"\n").unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+
+    appspec()
+        .env("APPSPEC_MCP_BIN", &fake)
+        .args(["mcp", "--config", "x.toml", "--check-config"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "mcp-args:--config x.toml --check-config",
+        ));
 }
 
 #[test]
