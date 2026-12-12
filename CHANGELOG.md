@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.36] - 2026-12-12
+
+### Added
+
+- **MCP workspace integration.** `appspec-mcp` moved into the appspec
+  repository as the `mcp/` workspace member; its OpenSpec contract moved to
+  `openspec/`. Build everything with:
+  `cargo build --release --workspace`.
+- **`appspec mcp [ARGS]`** — thin wrapper that locates `appspec-mcp` next to
+  the `appspec` binary (or in `PATH`, or via `APPSPEC_MCP_BIN`) and forwards
+  all arguments. Supports stdio and Streamable HTTP through the MCP binary.
+- CI job `test-mcp` for `cargo test -p appspec-mcp`.
+- `mcp/scripts/smoke-mcp.sh` now resolves the workspace target dir and
+  reports a clear error if `appspec-mcp` is not built (previously it exited
+  silently with code 127 when only `target/release` existed).
+
+### Changed
+
+- `cargo test`/`cargo build` at the repo root still use `default-members =
+  ["."]`; use `--workspace` or `-p appspec-mcp` for the MCP crate.
+
 ## [0.6.35] - 2026-12-10
 
 ### Fixed

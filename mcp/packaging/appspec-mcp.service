@@ -1,0 +1,21 @@
+[Unit]
+Description=appspec MCP server
+Documentation=https://example.invalid/appspec-mcp
+After=network.target
+
+[Service]
+Type=simple
+User=appspec-mcp
+Group=appspec-mcp
+Environment=APPSPEC_MCP_CONFIG=/etc/appspec/mcp.toml
+ExecStart=/usr/local/bin/appspec-mcp
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/appspec-mcp
+
+[Install]
+WantedBy=multi-user.target

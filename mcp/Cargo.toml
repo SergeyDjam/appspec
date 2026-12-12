@@ -1,0 +1,45 @@
+[package]
+name = "appspec-mcp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "MCP server for appspec: typed tools, config, Ollama, skills and agent mode"
+license = "GPL-2.0-or-later"
+readme = "README.md"
+keywords = ["appspec", "mcp", "apptainer", "sif", "rust"]
+categories = ["command-line-utilities", "development-tools"]
+
+[lib]
+name = "appspec_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "appspec-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# T7.1: typed read-only spec API (ADR-001 v2 groundwork).
+appspec = { path = ".." }
+rmcp = { version = "3", default-features = false, features = [
+    "server",
+    "macros",
+    "schemars",
+    "transport-io",
+    "transport-streamable-http-server",
+    "transport-streamable-http-server-session",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+schemars = "1"
+thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+dirs = "5"
+clap = { version = "4", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"

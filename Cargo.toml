@@ -1,6 +1,6 @@
 [package]
 name        = "appspec"
-version     = "0.6.35"
+version     = "0.6.36"
 edition     = "2021"
 rust-version = "1.74"
 description = "Apptainer SIF builder from TOML spec + composable bundles"
@@ -84,3 +84,13 @@ opt-level = 2
 
 [package.metadata.rebuild-on-change]
 paths = ["templates/**", "config/**"]
+
+# ---------------------------------------------------------------------------
+# Workspace: MCP server lives in `mcp/` and reuses this crate's library API.
+# `default-members` keeps plain `cargo test/build` focused on the CLI; use
+# `--workspace` (or `-p appspec-mcp`) for the MCP crate.
+# ---------------------------------------------------------------------------
+[workspace]
+members = ["mcp"]
+default-members = ["."]
+resolver = "2"

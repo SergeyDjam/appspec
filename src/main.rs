@@ -211,6 +211,16 @@ enum Cmd {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
+
+    /// Запустить MCP-сервер appspec (обёртка над appspec-mcp)
+    ///
+    /// Требует собранный `appspec-mcp` рядом с `appspec` или в PATH:
+    /// `cargo build --release --workspace`.
+    Mcp {
+        /// Аргументы appspec-mcp (--config, --transport, --http-port, ...)
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 // ===========================================================================
@@ -352,6 +362,8 @@ fn main() {
             clap_complete::generate(shell, &mut cmd, "appspec", &mut std::io::stdout());
             Ok(0)
         }
+
+        Cmd::Mcp { args } => cmd_mcp(&args).map(|_| 0),
 
         Cmd::Bundle { cmd } => bundle::run(cmd),
 
@@ -2255,6 +2267,54 @@ fn cmd_ipfs_publish(spec_path: &Path, no_pin: bool) -> Result<()> {
     }
     let cid = install::ipfs_publish(&sif, !no_pin)?;
     println!("{cid}");
+    Ok(())
+}
+
+fn find_mcp_binary() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("APPSPEC_MCP_BIN") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("appspec-mcp");
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join("appspec-mcp");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn cmd_mcp(args: &[String]) -> Result<()> {
+    let bin = find_mcp_binary().ok_or_else(|| {
+        anyhow!(
+            "appspec-mcp не найден. Собери workspace: \
+             `cargo build --release --workspace` \
+             (или установи appspec-mcp в PATH)"
+        )
+    })?;
+    log(format!("MCP: {}", bin.display()));
+    let status = Command::new(&bin)
+        .args(args)
+        .status()
+        .with_context(|| format!("spawning {}", bin.display()))?;
+    if !status.success() {
+        bail!(
+            "appspec-mcp завершился с кодом {}",
+            status.code().unwrap_or(-1)
+        );
+    }
     Ok(())
 }
 
