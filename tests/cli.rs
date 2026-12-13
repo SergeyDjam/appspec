@@ -22,6 +22,7 @@ fn help_lists_all_commands() {
         .stdout(predicate::str::contains("ps"))
         .stdout(predicate::str::contains("cache"))
         .stdout(predicate::str::contains("mcp"))
+        .stdout(predicate::str::contains("site"))
         .stdout(predicate::str::contains("install"))
         .stdout(predicate::str::contains("bundle"));
 }

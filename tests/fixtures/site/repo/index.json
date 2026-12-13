@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "repo": "fixture/appspec-repo",
+  "updated": "2026-12-09T00:00:00Z",
+  "generator": "appspec 0.6.34",
+  "signature": "",
+  "packages": {
+    "foo": {
+      "summary": "legacy summary from first meta",
+      "license": "MIT",
+      "vendor": "Fixture Vendor",
+      "url": "https://example.org/foo",
+      "versions": {
+        "1.9-1": {
+          "epoch": 0,
+          "version": "1.9",
+          "release": "1",
+          "arch": "amd64",
+          "sif_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "sif_size": 100,
+          "spec_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "spec_size": 20,
+          "built_at": "2026-12-01T00:00:00Z",
+          "generator": "appspec 0.6.34",
+          "icon_filename": "icon.png",
+          "icon_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "icon_mimetype": "image/png",
+          "icon_size": 8,
+          "ipfs_cid": "bafkrei-foo-19",
+          "tags": []
+        },
+        "1.10-1": {
+          "epoch": 0,
+          "version": "1.10",
+          "release": "1",
+          "arch": "amd64",
+          "sif_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "sif_size": 120,
+          "spec_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "spec_size": 25,
+          "built_at": "2026-12-05T00:00:00Z",
+          "generator": "appspec 0.6.34",
+          "icon_filename": "icon.png",
+          "icon_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "icon_mimetype": "image/png",
+          "icon_size": 9,
+          "ipfs_cid": "bafkrei-foo-110",
+          "tags": ["latest"]
+        }
+      }
+    },
+    "bar": {
+      "summary": "Bar CLI",
+      "license": "GPL-2.0-or-later",
+      "vendor": "Fixture Vendor",
+      "url": "https://example.org/bar",
+      "versions": {
+        "2.0-1": {
+          "epoch": 0,
+          "version": "2.0",
+          "release": "1",
+          "arch": "arm64",
+          "sif_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "sif_size": 80,
+          "spec_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "spec_size": 15,
+          "built_at": "2026-12-02T00:00:00Z",
+          "generator": "appspec 0.6.34",
+          "icon_filename": "icon.svg",
+          "icon_mimetype": "image/svg+xml",
+          "icon_size": 40,
+          "tags": ["latest"]
+        }
+      }
+    },
+    "dev": {
+      "summary": "Fixture bundle",
+      "license": "MIT",
+      "vendor": "Fixture Vendor",
+      "versions": {
+        "1.0-1": {
+          "kind": "bundle",
+          "epoch": 0,
+          "version": "1.0",
+          "release": "1",
+          "arch": "noarch",
+          "sif_sha256": "",
+          "sif_size": 0,
+          "bundle_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "bundle_size": 30,
+          "manifest_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "manifest_size": 50,
+          "spec_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+          "spec_size": 35,
+          "built_at": "2026-12-03T00:00:00Z",
+          "generator": "appspec 0.6.34",
+          "tags": ["latest"]
+        }
+      }
+    }
+  }
+}

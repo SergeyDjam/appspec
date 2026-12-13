@@ -1,0 +1,488 @@
+//! Загрузка `site.toml` и наложение CLI-флагов.
+//!
+//! Приоритет: CLI → site.toml → defaults. Конфиг не живёт внутри repo root
+//! (аналогия с `repo-server.toml` в appspec).
+
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+use super::cli::BuildArgs;
+
+pub const DEFAULT_REFRESH: &str = "60m";
+pub const DEFAULT_IPNS_GATEWAY: &str = "https://ipfs.io";
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub title: String,
+    pub description: String,
+    pub base_url: String,
+    pub languages: Vec<String>,
+    pub out: PathBuf,
+    pub page_size: usize,
+    pub search: bool,
+    pub theme: String,
+    pub strict: bool,
+    pub clean: bool,
+    pub check: bool,
+    pub index_only: bool,
+    pub jobs: usize,
+    pub json: bool,
+
+    pub runtime_enabled: bool,
+    pub runtime_refresh_secs: u64,
+    pub runtime_kind: String,
+    /// Базовый URL источника для браузера; `None` — локальный режим
+    /// (`data/catalog.json`).
+    pub runtime_source: Option<String>,
+    pub service_worker: bool,
+    pub runtime_cache: String,
+
+    pub icons_thesvg: bool,
+    pub thesvg_ref: String,
+    pub thesvg_base: String,
+    pub icons_cache: PathBuf,
+
+    pub source: SourceConfig,
+    pub catalog_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SourceConfig {
+    pub root: Option<PathBuf>,
+    pub url: Option<String>,
+    pub profile: Option<String>,
+    pub trusted_keys: Vec<PathBuf>,
+    pub allow_unsigned: bool,
+    /// `local` | `http` | `ipns`.
+    pub kind: String,
+    pub ipns: Option<String>,
+    pub ipns_gateway: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawConfig {
+    #[serde(default)]
+    site: RawSite,
+    #[serde(default)]
+    source: RawSource,
+    #[serde(default)]
+    runtime: RawRuntime,
+    #[serde(default)]
+    icons: RawIcons,
+    #[serde(default)]
+    catalog: RawCatalog,
+}
+
+#[derive(Deserialize)]
+struct RawSite {
+    #[serde(default = "default_title")]
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    base_url: String,
+    #[serde(default = "default_languages")]
+    languages: Vec<String>,
+    #[serde(default = "default_out")]
+    out: PathBuf,
+    #[serde(default = "default_page_size")]
+    page_size: usize,
+    #[serde(default)]
+    search: bool,
+    #[serde(default = "default_theme")]
+    theme: String,
+}
+
+#[derive(Deserialize, Default)]
+struct RawSource {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    root: Option<PathBuf>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    ipns: Option<String>,
+    #[serde(default)]
+    ipns_gateway: Option<String>,
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    trusted_keys: Vec<PathBuf>,
+    #[serde(default)]
+    allow_unsigned: bool,
+}
+
+#[derive(Deserialize, Default)]
+struct RawRuntime {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    refresh: Option<String>,
+    #[serde(default)]
+    service_worker: Option<bool>,
+    #[serde(default)]
+    cache: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawCatalog {
+    #[serde(default)]
+    dir: Option<PathBuf>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawIcons {
+    #[serde(default)]
+    thesvg: Option<bool>,
+    #[serde(default)]
+    r#ref: Option<String>,
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    cache: Option<PathBuf>,
+}
+
+impl Default for RawSite {
+    fn default() -> Self {
+        Self {
+            title: default_title(),
+            description: String::new(),
+            base_url: String::new(),
+            languages: default_languages(),
+            out: default_out(),
+            page_size: default_page_size(),
+            search: false,
+            theme: default_theme(),
+        }
+    }
+}
+
+fn default_title() -> String {
+    "Appspec Store".to_string()
+}
+fn default_languages() -> Vec<String> {
+    vec!["en".to_string(), "ru".to_string()]
+}
+fn default_out() -> PathBuf {
+    PathBuf::from("public")
+}
+fn default_page_size() -> usize {
+    48
+}
+fn default_theme() -> String {
+    "default".to_string()
+}
+
+fn default_cache() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into())).join(".cache")
+        });
+    base.join("appspec-site")
+}
+
+impl Config {
+    pub fn load(args: &BuildArgs) -> Result<Self> {
+        let raw: RawConfig = match &args.config {
+            Some(p) => {
+                if !p.is_file() {
+                    bail!("--config not found: {}", p.display());
+                }
+                let text = std::fs::read_to_string(p)
+                    .with_context(|| format!("reading {}", p.display()))?;
+                toml::from_str(&text).with_context(|| format!("parsing {}", p.display()))?
+            }
+            None => {
+                let p = Path::new("site.toml");
+                if p.is_file() {
+                    let text = std::fs::read_to_string(p)?;
+                    toml::from_str(&text).with_context(|| format!("parsing {}", p.display()))?
+                } else {
+                    RawConfig::default()
+                }
+            }
+        };
+
+        let languages = match &args.lang {
+            Some(s) => parse_languages(s)?,
+            None => raw.site.languages.clone(),
+        };
+        if languages.is_empty() {
+            bail!("at least one language is required");
+        }
+
+        let gateway = args
+            .ipns_gateway
+            .clone()
+            .or_else(|| raw.source.ipns_gateway.clone())
+            .unwrap_or_else(|| DEFAULT_IPNS_GATEWAY.to_string());
+
+        let mut root = args.root.clone().or_else(|| raw.source.root.clone());
+        let mut url = args.from.clone().or_else(|| raw.source.url.clone());
+        let mut ipns = raw.source.ipns.clone();
+        let mut kind = raw.source.kind.clone();
+
+        if let Some(src) = &args.source {
+            if let Some(name) = src.strip_prefix("ipns://") {
+                ipns = Some(name.trim_end_matches('/').to_string());
+                kind = Some("ipns".into());
+                root = None;
+                url = None;
+            } else if src.starts_with("http://") || src.starts_with("https://") {
+                url = Some(src.clone());
+                kind = Some("http".into());
+                ipns = None;
+            } else if src.contains("://") {
+                bail!("unsupported --source scheme: {src}");
+            } else {
+                root = Some(PathBuf::from(src));
+                kind = Some("local".into());
+                url = None;
+                ipns = None;
+            }
+        }
+
+        if let Some(u) = url.clone() {
+            if let Some(name) = u.strip_prefix("ipns://") {
+                ipns = Some(name.trim_end_matches('/').to_string());
+                url = None;
+                kind = Some("ipns".into());
+            } else if u.starts_with("ipfs://") {
+                bail!(
+                    "ipfs:// source requires an HTTP gateway; use ipns:// or --source <http URL>"
+                );
+            }
+        }
+
+        let kind = kind.unwrap_or_else(|| {
+            if ipns.is_some() {
+                "ipns".to_string()
+            } else if url.is_some() {
+                "http".to_string()
+            } else {
+                "local".to_string()
+            }
+        });
+
+        match kind.as_str() {
+            "ipns" => {
+                let Some(name) = ipns.clone().filter(|n| !n.trim().is_empty()) else {
+                    bail!(
+                        "[source].kind = \"ipns\" requires [source].ipns or --source ipns://<name>"
+                    );
+                };
+                url = Some(format!("{}/ipns/{}", gateway.trim_end_matches('/'), name));
+            }
+            "http" => {
+                if url.is_none() {
+                    bail!("[source].kind = \"http\" requires [source].url or --source <http URL>");
+                }
+            }
+            "local" => {
+                if url.is_some() || ipns.is_some() {
+                    bail!("local source cannot be combined with url/ipns");
+                }
+            }
+            other => bail!("unknown [source].kind: {other} (expected local|http|ipns)"),
+        }
+
+        if root.is_some() && url.is_some() {
+            bail!("source root and url are mutually exclusive");
+        }
+
+        let runtime_enabled = if args.no_runtime {
+            false
+        } else if args.runtime {
+            true
+        } else {
+            raw.runtime.enabled.unwrap_or(true)
+        };
+        let refresh_str = args
+            .refresh
+            .clone()
+            .or_else(|| raw.runtime.refresh.clone())
+            .unwrap_or_else(|| DEFAULT_REFRESH.to_string());
+        let runtime_refresh_secs = parse_interval(&refresh_str)?;
+        let runtime_source = if runtime_enabled { url.clone() } else { None };
+
+        let source = SourceConfig {
+            root,
+            url,
+            profile: args.profile.clone().or_else(|| raw.source.profile.clone()),
+            trusted_keys: if args.trusted_keys.is_empty() {
+                raw.source.trusted_keys.clone()
+            } else {
+                args.trusted_keys.clone()
+            },
+            allow_unsigned: args.allow_unsigned || raw.source.allow_unsigned,
+            kind,
+            ipns,
+            ipns_gateway: Some(gateway),
+        };
+
+        Ok(Config {
+            title: raw.site.title,
+            description: raw.site.description,
+            base_url: args.base_url.clone().unwrap_or(raw.site.base_url),
+            languages,
+            out: args.out.clone().unwrap_or(raw.site.out),
+            page_size: args.page_size.unwrap_or(raw.site.page_size),
+            search: args.search || raw.site.search,
+            theme: raw.site.theme,
+            strict: args.strict,
+            clean: args.clean,
+            check: args.check,
+            index_only: args.index_only,
+            jobs: args.jobs.unwrap_or(1).max(1),
+            json: args.json,
+            runtime_enabled,
+            runtime_refresh_secs,
+            runtime_kind: source_kind_for_runtime(&source),
+            runtime_source,
+            service_worker: raw.runtime.service_worker.unwrap_or(false),
+            runtime_cache: raw
+                .runtime
+                .cache
+                .clone()
+                .unwrap_or_else(|| "localStorage".to_string()),
+            icons_thesvg: args.thesvg || raw.icons.thesvg.unwrap_or(false),
+            thesvg_ref: args
+                .thesvg_ref
+                .clone()
+                .or_else(|| raw.icons.r#ref.clone())
+                .unwrap_or_else(|| super::thesvg::DEFAULT_REF.to_string()),
+            thesvg_base: args
+                .thesvg_base
+                .clone()
+                .or_else(|| raw.icons.base.clone())
+                .unwrap_or_else(|| super::thesvg::DEFAULT_BASE.to_string()),
+            icons_cache: args
+                .thesvg_cache
+                .clone()
+                .or_else(|| raw.icons.cache.clone())
+                .unwrap_or_else(default_cache),
+            source,
+            catalog_dir: args.catalog.clone().or_else(|| raw.catalog.dir.clone()),
+        })
+    }
+}
+
+fn source_kind_for_runtime(source: &SourceConfig) -> String {
+    if source.ipns.is_some() {
+        "ipns".to_string()
+    } else if source.url.is_some() {
+        "http".to_string()
+    } else {
+        "local".to_string()
+    }
+}
+
+/// `60m`, `1h`, `30s` или секунды без суффикса.
+pub fn parse_interval(s: &str) -> Result<u64> {
+    let s = s.trim();
+    if s.is_empty() {
+        bail!("empty interval");
+    }
+    let (num, mult) = match s.as_bytes().last().copied() {
+        Some(b's') | Some(b'S') => (&s[..s.len() - 1], 1u64),
+        Some(b'm') | Some(b'M') => (&s[..s.len() - 1], 60u64),
+        Some(b'h') | Some(b'H') => (&s[..s.len() - 1], 3600u64),
+        _ => (s, 1u64),
+    };
+    let value: u64 = num
+        .trim()
+        .parse()
+        .with_context(|| format!("invalid interval: {s}"))?;
+    if value == 0 {
+        bail!("interval must be positive: {s}");
+    }
+    Ok(value.saturating_mul(mult))
+}
+
+fn parse_languages(s: &str) -> Result<Vec<String>> {
+    let out: Vec<String> = s
+        .split(',')
+        .map(|x| x.trim().to_ascii_lowercase())
+        .filter(|x| !x.is_empty())
+        .collect();
+    if out.is_empty() {
+        bail!("--lang must contain at least one language");
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_overrides_config() {
+        let dir = std::env::temp_dir().join(format!("appspec-site-cfg-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let cfg_path = dir.join("site.toml");
+        std::fs::write(
+            &cfg_path,
+            "[site]\ntitle = \"From file\"\npage_size = 10\nlanguages = [\"ru\"]\n",
+        )
+        .unwrap();
+        let args = BuildArgs {
+            config: Some(cfg_path.clone()),
+            page_size: Some(25),
+            lang: Some("en,ru".into()),
+            ..Default::default()
+        };
+        let cfg = Config::load(&args).unwrap();
+        assert_eq!(cfg.title, "From file");
+        assert_eq!(cfg.page_size, 25);
+        assert_eq!(cfg.languages, vec!["en", "ru"]);
+        assert_eq!(cfg.runtime_refresh_secs, 3600, "default refresh is 60m");
+        assert!(cfg.runtime_enabled);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ipns_source_maps_to_gateway() {
+        let args = BuildArgs {
+            source: Some("ipns://k51test".into()),
+            ipns_gateway: Some("https://dweb.link".into()),
+            ..Default::default()
+        };
+        let cfg = Config::load(&args).unwrap();
+        assert_eq!(cfg.source.kind, "ipns");
+        assert_eq!(cfg.source.ipns.as_deref(), Some("k51test"));
+        assert_eq!(
+            cfg.source.url.as_deref(),
+            Some("https://dweb.link/ipns/k51test")
+        );
+        assert_eq!(
+            cfg.runtime_source.as_deref(),
+            Some("https://dweb.link/ipns/k51test")
+        );
+        assert_eq!(cfg.runtime_kind, "ipns");
+    }
+
+    #[test]
+    fn no_runtime_disables_runtime() {
+        let args = BuildArgs {
+            no_runtime: true,
+            root: Some(PathBuf::from("/tmp")),
+            ..Default::default()
+        };
+        let cfg = Config::load(&args).unwrap();
+        assert!(!cfg.runtime_enabled);
+        assert!(cfg.runtime_source.is_none());
+    }
+
+    #[test]
+    fn interval_parsing() {
+        assert_eq!(parse_interval("60m").unwrap(), 3600);
+        assert_eq!(parse_interval("1h").unwrap(), 3600);
+        assert_eq!(parse_interval("30s").unwrap(), 30);
+        assert_eq!(parse_interval("90").unwrap(), 90);
+        assert!(parse_interval("0m").is_err());
+        assert!(parse_interval("abc").is_err());
+    }
+}

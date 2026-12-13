@@ -1,0 +1,87 @@
+{% extends "base.html.j2" %}
+{% import "macros.html.j2" as ui with context %}
+{% block content %}
+<section class="hero">
+  <h1>{{ site_title }}</h1>
+  <p>{{ site_description }}</p>
+  <div class="stats">
+    <div class="stat"><strong data-count="packages">{{ counts.packages }}</strong><span>{{ strings['site.packages'] }}</span></div>
+    <div class="stat"><strong data-count="versions">{{ counts.versions }}</strong><span>{{ strings['site.versions'] }}</span></div>
+  </div>
+</section>
+
+{% if categories %}
+<section class="section">
+  <h2 class="section-title">{{ strings['section.groups'] }}</h2>
+  <div class="chips">
+    {% for c in categories %}<a class="chip" href="{{ c.href }}">{{ c.label }} <span>{{ c.count }}</span></a>{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if new_cards %}
+<section class="section">
+  <div class="group-head">
+    <h2 class="section-title"><a href="{{ new_href }}">{{ strings['section.new'] }}</a></h2>
+    <a class="group-more" href="{{ new_href }}">{{ strings['nav.more_all'] }} · {{ new_count }} →</a>
+  </div>
+  <div class="grid">
+    {% for p in new_cards %}{{ ui.card(p) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if updated_cards %}
+<section class="section">
+  <div class="group-head">
+    <h2 class="section-title"><a href="{{ updated_href }}">{{ strings['section.newest'] }}</a></h2>
+    <a class="group-more" href="{{ updated_href }}">{{ strings['nav.more_all'] }} · {{ updated_count }} →</a>
+  </div>
+  <div class="grid">
+    {% for p in updated_cards %}{{ ui.card(p) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if packages %}
+<section class="section">
+  <div class="group-head">
+    <h2 class="section-title"><a href="{{ all_href }}">{{ strings['section.all'] }}</a></h2>
+    <a class="group-more" href="{{ all_href }}">{{ strings['nav.more_all'] }} · {{ counts.packages }} →</a>
+  </div>
+  <div class="grid">
+    {% for p in packages %}{{ ui.card(p) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if letters %}
+<section class="section alphabet">
+  <h2 class="section-title">{{ strings['section.alphabet'] }}</h2>
+  <div class="chips letters">
+    {% for l in letters %}<a class="chip" href="{{ l.href }}">{{ l.letter }}</a>{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<template id="card-template">
+  <article class="card" data-package="">
+    <div class="card-head">
+      <img class="card-icon" src="{{ root_prefix }}assets/placeholder.svg" alt="" width="44" height="44" loading="lazy">
+      <a class="card-title" data-field="title" href=""></a>
+    </div>
+    <p class="card-summary" data-field="summary"></p>
+    <div class="badges">
+      <span class="badge" data-field="version"></span>
+      <span class="badge" data-field="arch"></span>
+      <span class="badge" data-field="license" hidden></span>
+      <span class="badge"><span data-field="versions">0</span> {{ strings['card.versions'] }}</span>
+      <span class="badge"><span data-field="releases">0</span> {{ strings['card.releases'] }}</span>
+    </div>
+    <div class="card-actions">
+      <a class="btn-small" data-field="source" rel="noopener" hidden>{{ strings['action.source_link'] }}</a>
+      <a class="btn-small primary" data-field="start" hidden>{{ strings['action.start'] }}</a>
+    </div>
+  </article>
+</template>
+{% endblock %}

@@ -1,0 +1,21 @@
+schema = 1
+
+[app]
+display_name = "Foo"
+categories = ["demo"]
+tags = ["fixture"]
+summary = "Foo — a fixture application"
+featured = true
+rank = 10
+accent = "#3b82f6"
+homepage = "https://example.org/foo"
+license = "MIT"
+
+[links]
+source = "https://example.org/foo"
+documentation = "https://example.org/foo/docs"
+
+[[screenshots]]
+file = "screenshots/01-main.png"
+alt = "Foo running"
+caption = "Main screen"

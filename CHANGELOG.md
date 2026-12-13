@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.37] - 2026-12-12
+
+### Added
+
+- **`appspec-site` merged into the appspec crate.** The storefront engine
+  now lives in `src/site/` and is available as:
+  - `appspec site init --source …`
+  - `appspec site build --config …`
+  - `appspec site check --config …`
+- Site assets/templates/i18n moved to `assets/`, `templates/site/`,
+  `i18n/`; fixture repo and 63 integration tests moved to
+  `tests/fixtures/site/` and `tests/site_*.rs`.
+- Storefront OpenSpec change/specs merged into `openspec/`.
+
+### Changed
+
+- `pulldown-cmark`, `hex` and `webpki-roots 0.26` added to the main crate
+  for site Markdown/HTTPS/signature helpers.
+- `appspec site` reuses the same CLI flags as the former `appspec-site`
+  binary; no separate binary is required.
+- Documentation: `docs/site.md`, README/README_ru, roadmap and OpenSpec
+  project/config updated.
+
 ## [0.6.36] - 2026-12-12
 
 ### Added

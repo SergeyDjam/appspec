@@ -1,0 +1,133 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="breadcrumb">
+  <a href="{{ home_href }}">{{ strings['nav.home'] }}</a>
+  <span aria-hidden="true">/</span>
+  <span>{{ package.display_name }}</span>
+</nav>
+
+<header class="package-header" data-package-page="{{ package.name }}">
+  <img class="package-icon" src="{{ icon_href }}" alt="{{ strings['action.icon'] }} {{ package.display_name }}" width="84" height="84">
+  <div>
+    <h1 class="package-title">{{ package.display_name }}</h1>
+    {% if package.summary %}<p class="package-summary">{{ package.summary }}</p>{% endif %}
+    <div class="badges">
+      <span class="badge accent">{{ package.version }}</span>
+      <span class="badge">{{ package.arch }}</span>
+      {% if package.kind == "bundle" %}<span class="badge">{{ strings['badge.bundle'] }}</span>{% endif %}
+      {% if package.license %}<span class="badge">{{ package.license }}</span>{% endif %}
+      {% if package.is_latest %}<span class="badge accent">{{ strings['badge.latest'] }}</span>{% endif %}
+    </div>
+  </div>
+</header>
+
+{% if not package.is_latest %}<p class="notice">{{ strings['label.not_latest'] }}</p>{% endif %}
+
+<div class="actions">
+  {% if package.ipfs_cid and package.is_latest %}<a class="btn primary" data-field="start" href="appspec://{{ package.ipfs_cid }}">{{ strings['action.start'] }}</a>{% endif %}
+  <a class="btn" href="{{ package.meta_href }}">{{ strings['action.metadata'] }}</a>
+  {% if package.ipfs_url %}<a class="btn" href="{{ package.ipfs_url }}" rel="noopener">{{ strings['action.ipfs'] }}</a>{% endif %}
+</div>
+
+{% if description_html %}
+<section class="description">{{ description_html }}</section>
+{% else %}
+<p class="empty">{{ strings['label.no_description'] }}</p>
+{% endif %}
+
+{% if package.is_latest and shots %}
+<section class="gallery">
+  <h2 class="section-title">{{ strings['section.gallery'] }}</h2>
+  <div class="gallery-grid">
+    {% for s in shots %}<a class="gallery-item" id="shot-{{ loop.index0 }}" href="{{ s.href }}"><img src="{{ s.href }}" alt="{{ s.alt }}"><figcaption>{{ s.caption }}</figcaption></a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<h2 class="section-title">{{ strings['section.facts'] }}</h2>
+<table class="facts">
+  <tbody>
+    <tr><th>{{ strings['label.version'] }}</th><td data-field="version">{{ package.version }} (release {{ package.release }}, epoch {{ package.epoch }})</td></tr>
+    <tr><th>{{ strings['label.arch'] }}</th><td data-field="arch">{{ package.arch }}</td></tr>
+    <tr><th>{{ strings['label.kind'] }}</th><td>{{ package.kind }}</td></tr>
+    <tr><th>{{ strings['label.license'] }}</th><td data-field="license">{{ package.license }}</td></tr>
+    <tr><th>{{ strings['label.size'] }}</th><td data-field="size">{{ package.size }}</td></tr>
+    <tr><th>{{ strings['label.sha256'] }}</th><td><code>{{ package.sif_sha256 }}</code></td></tr>
+    <tr><th>{{ strings['label.built'] }}</th><td>{{ package.built_at }}</td></tr>
+    <tr><th>{{ strings['label.generator'] }}</th><td>{{ package.generator }}</td></tr>
+    {% if package.base_digest %}<tr><th>{{ strings['label.base'] }}</th><td><code>{{ package.base_digest }}</code></td></tr>{% endif %}
+    <tr><th>{{ strings['label.requires'] }}</th><td>{{ package.requires | join(', ') }}</td></tr>
+    <tr><th>{{ strings['label.provides'] }}</th><td>{{ package.provides | join(', ') }}</td></tr>
+    <tr><th>{{ strings['label.conflicts'] }}</th><td>{{ package.conflicts | join(', ') }}</td></tr>
+  </tbody>
+</table>
+
+{% if bundle_components %}
+<h2 class="section-title">{{ strings['section.bundle'] }}</h2>
+<ul>
+  {% for c in bundle_components %}<li><code>{{ c }}</code></li>{% endfor %}
+</ul>
+{% endif %}
+
+{% if package.homepage or package.source or package.documentation %}
+<h2 class="section-title">{{ strings['section.links'] }}</h2>
+<ul class="links">
+  {% if package.homepage %}<li><a href="{{ package.homepage }}" rel="noopener">{{ strings['label.homepage'] }}</a></li>{% endif %}
+  {% if package.source %}<li><a href="{{ package.source }}" rel="noopener">{{ strings['label.source'] }}</a></li>{% endif %}
+  {% if package.documentation %}<li><a href="{{ package.documentation }}" rel="noopener">{{ strings['label.documentation'] }}</a></li>{% endif %}
+</ul>
+{% endif %}
+
+<section class="versions-section">
+  <h2 class="section-title">{{ strings['section.versions'] }}</h2>
+  <table class="versions-table">
+    <thead>
+      <tr>
+        <th>{{ strings['label.version'] }}</th>
+        <th>{{ strings['label.arch'] }}</th>
+        <th>{{ strings['label.built'] }}</th>
+        <th>{{ strings['label.size'] }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for v in versions %}
+      <tr>
+        <td>
+          <a href="{{ v.href }}">{{ v.version }}-{{ v.release }}</a>
+          {% if v.is_latest %}<span class="badge accent">{{ strings['badge.latest'] }}</span>{% endif %}
+        </td>
+        <td>{{ v.arch }}</td>
+        <td>{{ v.built_at }}</td>
+        <td>{{ v.size }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if older_versions %}
+  <details class="versions-spoiler">
+    <summary>{{ strings['section.older_versions'] }} ({{ older_count }})</summary>
+    <table class="versions-table">
+      <thead>
+        <tr>
+          <th>{{ strings['label.version'] }}</th>
+          <th>{{ strings['label.arch'] }}</th>
+          <th>{{ strings['label.built'] }}</th>
+          <th>{{ strings['label.size'] }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in older_versions %}
+        <tr>
+          <td><a href="{{ v.href }}">{{ v.version }}-{{ v.release }}</a></td>
+          <td>{{ v.arch }}</td>
+          <td>{{ v.built_at }}</td>
+          <td>{{ v.size }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% endif %}
+</section>
+{% endblock %}

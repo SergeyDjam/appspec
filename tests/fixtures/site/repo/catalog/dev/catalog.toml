@@ -1,0 +1,6 @@
+schema = 1
+
+[app]
+display_name = "Dev Bundle"
+summary = "Fixture bundle"
+license = "MIT"

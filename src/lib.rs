@@ -14,6 +14,7 @@ pub mod install;
 pub mod macros;
 pub mod ps;
 pub mod repo;
+pub mod site;
 pub mod spec;
 pub mod templates;
 

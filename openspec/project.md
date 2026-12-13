@@ -2,7 +2,7 @@
 
 ## What this project is
 
-`appspec` is a Rust CLI (v0.6.36, edition 2021, MSRV 1.74) that reads a
+`appspec` is a Rust CLI (v0.6.37, edition 2021, MSRV 1.74) that reads a
 declarative `*.appspec` TOML file and:
 
 1. expands RPM-style macros (`%{name}`, `%{?name}`, `%{name:default}`, `%%`);
@@ -24,7 +24,11 @@ declarative `*.appspec` TOML file and:
   the `spec`/`bundle`/`repo` modules.
 - `appspec/mcp/` — `appspec-mcp` workspace member (MCP server, config,
   Ollama, skills, agent).
-- `appspec/openspec/` — OpenSpec contract for the MCP change.
+- `appspec/src/site/` — `appspec-site` generator (merged from standalone
+  project); `appspec site` subcommand.
+- `appspec/assets/`, `appspec/templates/site/`, `appspec/i18n/` — site
+  assets, templates and translations.
+- `appspec/openspec/` — OpenSpec contracts for the MCP and storefront changes.
 - `appspec-specs/` — real specs used as fixtures (37+ files, `icons/`).
 - `README.md`, `sessions.csv`, `SUMMARY_AND_ROADMAP.md` — session archive.
   NB: the roadmap is an archived 18.11 snapshot (0.5.x); use the source and

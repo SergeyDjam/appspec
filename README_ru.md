@@ -154,6 +154,7 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 | `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,export-oci}` | Локальный / удалённый репозиторий SIF |
 | `completions <SHELL>` | Сгенерировать bash/zsh/fish/elvish/powershell-completion |
 | `mcp [ARGS]` | Запустить MCP-сервер (`appspec-mcp`) |
+| `site {init,build,check}` | Сгенерировать/проверить статическую витрину пакетов |
 
 ## Запущенные контейнеры и кеш
 
@@ -187,6 +188,20 @@ top-level-записи (launcher'ы, bundle-каталоги, иконки).
 | icons | `$XDG_CACHE_HOME/appspec/icons` |
 
 `cache clean` не трогает persistent state bundle (`$XDG_DATA_HOME/appspec/bundles`).
+
+## Витрина пакетов
+
+`appspec site` собирает статическую витрину из метаданных `appspec repo`
+(HTTP/IPNS-рантайм, i18n, иконки theSVG):
+
+```sh
+appspec site init  --source ./repo --out ./site --lang en,ru
+appspec site build --config ./site/site.toml --out ./site/public --json
+appspec site check --config ./site/site.toml --out ./site/public
+```
+
+См. [`docs/site.md`](docs/site.md) и
+[`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).
 
 ## MCP-сервер
 
@@ -608,6 +623,7 @@ Unit-тесты внутри `src/bundle/loader.rs`, `src/bundle/model.rs`,
 - [`docs/spec.md`](docs/spec.md) — справочник по `*.appspec`.
 - [`docs/templates.md`](docs/templates.md) — шаблоны, выбор, свои.
 - [`docs/electron.md`](docs/electron.md) — Electron/Chromium: проблемы и шаблон.
+- [`docs/site.md`](docs/site.md) — статическая витрина пакетов.
 - [`docs/bundles.md`](docs/bundles.md) — составные окружения.
 - [`docs/macros.md`](docs/macros.md) — макросы.
 - [`docs/engines.md`](docs/engines.md) — buildah/podman/docker.

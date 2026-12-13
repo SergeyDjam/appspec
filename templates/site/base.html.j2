@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <meta name="description" content="{{ description }}">
+  <link rel="canonical" href="{{ canonical }}">
+  {% for alt in alternates %}<link rel="alternate" hreflang="{{ alt.lang }}" href="{{ alt.href }}">
+  {% endfor %}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ site_title }}">
+  <meta property="og:title" content="{{ title }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:url" content="{{ canonical }}">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="{{ title }}">
+  <meta name="twitter:description" content="{{ description }}">
+  <meta http-equiv="Content-Security-Policy" content="{{ csp | safe }}">
+  <script type="application/ld+json">{{ json_ld | safe }}</script>
+  <link rel="icon" href="{{ root_prefix }}assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ root_prefix }}assets/site.css">
+  {% block head %}{% endblock %}
+</head>
+<body{% if runtime_enabled %} data-runtime-refresh="{{ runtime_refresh_ms }}" data-runtime-kind="{{ runtime_kind }}" data-runtime-source="{{ runtime_source }}" data-runtime-catalog="{{ root_prefix }}data/catalog.json" data-runtime-link-prefix="{{ runtime_link_prefix }}" data-runtime-updated="{{ index_updated }}"{% if runtime_index_root %} data-runtime-index-root="1"{% endif %}{% if runtime_sw_href %} data-runtime-sw="{{ runtime_sw_href }}"{% endif %}{% endif %}>
+  <a class="skip-link" href="#main">{{ strings['nav.skip'] }}</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="{{ home_href }}">
+        <img src="{{ root_prefix }}assets/logo.svg" alt="" width="28" height="28">
+        {{ site_title }}
+      </a>
+      {% if search_enabled %}
+      <form class="quick-search" action="{{ root_prefix }}{{ locale_prefix }}search/" method="get" role="search">
+        <div class="search-field">
+          <label class="sr-only" for="search">{{ strings['search.label'] }}</label>
+          <input id="search" name="q" type="search" autocomplete="off" placeholder="{{ strings['search.placeholder'] }}" data-src="{{ root_prefix }}data/search.json">
+          <button type="submit" class="search-submit" aria-label="{{ strings['search.submit'] }}" title="{{ strings['search.submit'] }}">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg>
+          </button>
+        </div>
+      </form>
+      {% endif %}
+      {% if alt_href %}<a class="lang-switch" href="{{ alt_href }}" hreflang="{{ alt_lang }}" lang="{{ alt_lang }}">{{ alt_label }}</a>{% endif %}
+    </div>
+  </header>
+  <main id="main" class="site-main">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    {% if runtime_enabled %}
+    <div class="runtime-bar">
+      <span id="runtime-status" data-i18n-updated="{{ strings['runtime.updated'] }}" data-i18n-checking="{{ strings['runtime.checking'] }}" data-i18n-offline="{{ strings['runtime.offline'] }}">{{ strings['runtime.updated'] }}: {{ index_updated }}</span>
+      <button type="button" class="runtime-refresh" id="runtime-refresh">{{ strings['runtime.refresh'] }}</button>
+    </div>
+    <div id="runtime-banner" class="runtime-banner" role="status" hidden>{{ strings['runtime.offline'] }}</div>
+    <div id="runtime-update" class="runtime-banner" role="status" hidden>
+      <span>{{ strings['runtime.update_available'] }}</span>
+      <button type="button" class="runtime-refresh" id="runtime-update-reload">{{ strings['runtime.reload'] }}</button>
+    </div>
+    {% endif %}
+    <div>{{ strings['footer.generated'] }} · {{ generator }} · {{ strings['site.updated'] }}: {{ index_updated }}</div>
+  </footer>
+  {% if runtime_enabled %}<script src="{{ root_prefix }}assets/runtime.js" defer></script>{% endif %}
+  {% if search_enabled %}<script src="{{ root_prefix }}assets/site.js" defer></script>{% endif %}
+</body>
+</html>

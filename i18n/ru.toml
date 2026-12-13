@@ -1,0 +1,110 @@
+[nav]
+skip = "Перейти к содержимому"
+catalog = "Каталог"
+about = "О проекте"
+language = "Язык"
+switch_label = "English"
+home = "Главная"
+pagination = "Пагинация"
+prev = "Назад"
+next = "Вперёд"
+page = "Страница"
+more_all = "Все"
+
+[site]
+packages = "пакетов"
+versions = "версий"
+updated = "Репозиторий обновлён"
+
+[section]
+featured = "Рекомендуемые"
+newest = "Недавно обновлённые"
+new = "Новые"
+all = "Все пакеты"
+categories = "Категории"
+groups = "Группы"
+alphabet = "Алфавит"
+facts = "Сведения о пакете"
+versions = "История версий"
+older_versions = "Старые версии"
+bundle = "Состав бандла"
+links = "Ссылки"
+gallery = "Скриншоты"
+
+[badge]
+latest = "актуальная"
+bundle = "бандл"
+
+[card]
+versions = "версий"
+releases = "релизов"
+
+[list]
+category = "Категория"
+tag = "Тег"
+letter = "Буква"
+page = "Страница"
+group = "Группа"
+
+[group]
+development = "Разработка"
+graphics = "Графика"
+office = "Офис"
+multimedia = "Мультимедиа"
+network = "Сеть"
+system = "Система"
+security = "Безопасность"
+utilities = "Утилиты"
+
+[runtime]
+updated = "Обновлено"
+refresh = "Обновить"
+offline = "Источник недоступен — показаны последние известные данные"
+checking = "Проверка обновлений"
+update_available = "Доступна новая версия сайта."
+reload = "Перезагрузить"
+
+[search]
+label = "Поиск пакетов"
+placeholder = "Поиск по имени, описанию, категории или тегу"
+submit = "Найти"
+title = "Поиск"
+empty = "Ничего не найдено."
+
+[action]
+spec = "Открыть спек"
+metadata = "Метаданные"
+ipfs = "Открыть в IPFS"
+icon = "Иконка"
+start = "Старт"
+source_link = "Источник"
+
+[label]
+version = "Версия"
+release = "Релиз"
+epoch = "Epoch"
+arch = "Архитектура"
+size = "Размер SIF"
+bundle_size = "Размер бандла"
+sha256 = "SHA-256"
+built = "Собрано"
+generator = "Генератор"
+base = "Base digest"
+license = "Лицензия"
+requires = "Требует"
+provides = "Предоставляет"
+conflicts = "Конфликтует"
+kind = "Тип"
+summary = "Описание"
+no_description = "Описание отсутствует."
+not_latest = "Это устаревшая версия."
+homepage = "Сайт проекта"
+source = "Исходный код"
+documentation = "Документация"
+
+[footer]
+generated = "Сгенерировано appspec-site из метаданных репозитория"
+
+[notfound]
+title = "Страница не найдена"
+text = "Запрошенная страница не существует. Вернитесь в каталог."

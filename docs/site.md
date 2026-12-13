@@ -1,0 +1,153 @@
+# appspec site — каркас, источники, рантайм
+
+## 1. Создание каркаса
+
+```sh
+appspec site init \
+  --source https://repo.example.org \
+  --refresh 60m \
+  --out ./site
+```
+
+`init` создаёт:
+
+```
+site/
+  site.toml          # источник, refresh, языки, out
+  templates/site/    # base, macros, index, package, 404
+  assets/            # css, svg
+  i18n/              # en.toml, ru.toml
+  catalog/           # пустой каталог презентации
+  .nojekyll
+```
+
+Источник (`--source`):
+
+| Форма | `[source]` | Рантайм |
+|---|---|---|
+| `/path/to/repo` | `kind = "local"`, `root` | читает `data/catalog.json` |
+| `http://host:port` | `kind = "http"`, `url` | читает `<url>/index.json` |
+| `ipns://k51…` | `kind = "ipns"`, `ipns`, `ipns_gateway` | читает `<gateway>/ipns/<name>/index.json` |
+
+IPNS-браузеры не разрешают нативно: используется HTTP-gateway
+(`https://ipfs.io` по умолчанию, можно локальный узел). DNSLink работает тем же
+путём.
+
+IPNS-значение может указывать как на каталог репозитория, так и напрямую на
+файл `index.json` (raw-CID). В обоих случаях движок и рантайм сначала
+запрашивают `<base>/index.json`, а при 404 — `<base>`.
+
+Ограничение сборки: встроенный HTTP-клиент поддерживает `http://` и `https://`
+(rustls + webpki-roots). Публичные IPNS-gateway'и могут отдавать
+service-worker-бутстрап вместо данных — для сборки используйте self-hosted
+gateway (kubo `:8080`) или subdomain-gateway, отдающий JSON.
+
+Повторный `init` не перезаписывает `site.toml` без `--force`; шаблоны,
+ассеты и `catalog/` сохраняются.
+
+## 2. Сборка
+
+```sh
+appspec site build --config site/site.toml --out site/public
+appspec site check --config site/site.toml --out site/public
+```
+
+Рантайм включён по умолчанию; `--no-runtime` даёт чистый SSG без `.js`.
+`--refresh 2h` переопределяет интервал.
+
+## 3. Маршруты
+
+| Маршрут | Содержимое |
+|---|---|
+| `/` | hero, группы (ссылки), новые/обновлённые/все по 3 карточки + ссылки, алфавит внизу |
+| `/new/` | все пакеты с одной версией |
+| `/updated/` | все пакеты с несколькими версиями |
+| `/search/` | поиск по всем пакетам (при `--search`, `?q=…`) |
+| `/p/<name>/` | пакет (latest) |
+| `/p/<name>/v/<version>-<release>/` | версия |
+| `/c/<category>/` | категория |
+| `/t/<tag>/` | тег |
+| `/a/<letter>/` | первая буква имени |
+| `/page/<n>/` | пагинация (page_size, prev/next) |
+| `/ru/...` | те же маршруты на русском |
+| `404.html` | ошибка |
+
+## 4. Конфиг `site.toml`
+
+```toml
+schema = 1
+
+[site]
+title = "Appspec Store"
+languages = ["en", "ru"]
+out = "public"
+
+[source]
+kind = "ipns"
+ipns = "k51…"
+ipns_gateway = "https://ipfs.io"
+
+[runtime]
+enabled = true
+refresh = "60m"         # интервал опроса
+service_worker = false  # кэш оболочки (same-origin)
+cache = "localStorage"
+```
+
+## 5. Рантайм
+
+- Состав карточек = пакеты в `index.json`; `meta.json` только обогащает.
+- Карточка: latest-версия, число версий/релизов, arch, лицензия,
+  «Источник», «Старт» `appspec://<cid>`.
+- `refresh` (60 минут): `ETag`/`If-None-Match`, сверка `index.updated`,
+  пауза на скрытой вкладке, backoff при ошибках, кнопка «Обновить».
+- При недоступности источника: баннер + последняя успешная модель из
+  `localStorage` + SSG-база.
+- CSP: `script-src 'self'`, `connect-src` ограничен origin источника;
+  с `--no-runtime` (и без поиска) — `script-src 'none'`.
+
+### Поиск (`--search`)
+
+`--search` добавляет в шапку форму быстрого поиска, `assets/site.js` (≤ 5 КБ),
+`data/search.json` и страницу `/search/` со всеми пакетами. Форма отправляет
+`GET ?q=…`; с JS результаты фильтруются на месте (имя, описание, категории,
+теги), без JS — открывается полный список. Ссылки «Catalog» в шапке нет —
+бренд уже ведёт на главную.
+
+### Service worker
+
+`[runtime].service_worker = true` добавляет `assets/sw.js`: кэш только
+same-origin оболочки (CSS/JS/HTML), JSON-файлы не кэшируются; при новой
+версии показывается баннер «Доступна новая версия» с кнопкой перезагрузки.
+
+### Иконки
+
+Порядок: иконка репозитория `icon.*` → fallback из theSVG (`--thesvg`) →
+детерминированная монограмма (первая буква, фиксированный цвет) → placeholder
+(только для runtime-шаблона новых карточек). theSVG-провайдер:
+
+- `--thesvg` или `[icons].thesvg = true` (по умолчанию выключен, чтобы
+  локальные сборки не ходили в сеть);
+- маппинг по манифесту: `slug`, `aliases`, нормализация и суффиксы
+  (`opencode-desktop` → `opencode`), явные алиасы
+  (`docker-compose` → `docker`, `kubectl` → `kubernetes`);
+- кэш по `ref` (`[icons].ref`, по умолчанию `thesvg@4.1.2`) в
+  `[icons].cache`/`$XDG_CACHE_HOME/appspec-site`; повторные сборки идут без
+  сети и детерминированы;
+- не найденные в theSVG пакеты (`ghidra`, `openshot`, `strawberry`,
+  `virt-manager`, …) получают монограмму;
+- при использовании theSVG пишется `assets/icons/ATTRIBUTION.txt`.
+
+## 6. Требования к HTTP-источнику
+
+- `GET /index.json` и `/packages/<name>/<ver_key>/meta.json`.
+- `Access-Control-Allow-Origin` для origin сайта (иначе используйте
+  same-origin reverse proxy).
+- `ETag` желателен; `index.updated` обязателен.
+- Без per-package meta допустим `--index-only` при сборке.
+
+## 7. `appspec://`
+
+Кнопка «Старт» ведёт на `appspec://<cid>`; обработчик схемы скачивает и
+запускает пакет. Отдельные кнопки install/run не выводятся. Если обработчик не
+зарегистрирован, кнопка остаётся обычной ссылкой — CID можно скопировать.
