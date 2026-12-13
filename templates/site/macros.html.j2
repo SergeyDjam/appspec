@@ -1,0 +1,23 @@
+{% macro card(p) %}
+<article class="card" data-package="{{ p.name }}">
+  <div class="card-head">
+    <img class="card-icon" src="{{ p.icon_href }}" alt="" width="44" height="44" loading="lazy">
+    <a class="card-title" data-field="title" href="{{ p.href }}">{{ p.display_name }}</a>
+  </div>
+  <p class="card-summary" data-field="summary">{{ p.summary }}</p>
+  <div class="badges">
+    <span class="badge" data-field="version">{{ p.version }}</span>
+    <span class="badge" data-field="arch">{{ p.arch }}</span>
+    {% if p.license %}<span class="badge" data-field="license">{{ p.license }}</span>{% else %}<span class="badge" data-field="license" hidden></span>{% endif %}
+    {% if p.kind == "bundle" %}<span class="badge">{{ strings['badge.bundle'] }}</span>{% endif %}
+    <span class="badge"><span data-field="versions">{{ p.versions_count }}</span> {{ strings['card.versions'] }}</span>
+    <span class="badge"><span data-field="releases">{{ p.releases_count }}</span> {{ strings['card.releases'] }}</span>
+  </div>
+  {% if p.source_href or p.start_href %}
+  <div class="card-actions">
+    {% if p.source_href %}<a class="btn-small" data-field="source" href="{{ p.source_href }}" rel="noopener">{{ strings['action.source_link'] }}</a>{% else %}<a class="btn-small" data-field="source" rel="noopener" hidden>{{ strings['action.source_link'] }}</a>{% endif %}
+    {% if p.start_href %}<a class="btn-small primary" data-field="start" href="{{ p.start_href }}">{{ strings['action.start'] }}</a>{% else %}<a class="btn-small primary" data-field="start" hidden>{{ strings['action.start'] }}</a>{% endif %}
+  </div>
+  {% endif %}
+</article>
+{% endmacro %}

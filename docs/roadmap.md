@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2026-12-11**, appspec **0.6.36**.
+Актуально на **2026-12-12**, appspec **0.6.37**.
 
 Приоритеты:
 
@@ -24,6 +24,8 @@
 - 0.6.35: pin `index.json` для IPNS, упорядоченный вывод `repo pin`.
 - 0.6.36: `appspec-mcp` перенесён в `appspec/mcp/`, добавлена обёртка
   `appspec mcp`, workspace-сборка, CI-тесты.
+- 0.6.37: `appspec-site` влит в `appspec/src/site/`; добавлена команда
+  `appspec site` (init/build/check), assets/templates/i18n и фикстуры.
 
 ## Осталось из прежнего плана
 
@@ -59,6 +61,7 @@
 
 - MCP: MCP Tasks extension, локализация промптов (`T7.5`), перевод
   write-операций на библиотечный API (`T7.1c`).
+- Storefront: T8 — дополнительные языки, RSS/Atom и внешняя тема `--theme`.
 - Обновить `docs/repo.md` (устаревшие «76 тестов», «HTTP only»).
 - Обновить/архивировать `SUMMARY_AND_ROADMAP.md`, `appspec-latest-files.tar.gz`.
 - CI: mock-smoke и nightly `--full` с apptainer/buildah.

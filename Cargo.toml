@@ -1,6 +1,6 @@
 [package]
 name        = "appspec"
-version     = "0.6.36"
+version     = "0.6.37"
 edition     = "2021"
 rust-version = "1.74"
 description = "Apptainer SIF builder from TOML spec + composable bundles"
@@ -32,6 +32,11 @@ toml        = "0.8"
 
 # --- templates (Dockerfile.*.j2, run*.sh.j2, launcher.sh.j2, app.desktop.j2)
 minijinja   = { version = "2", features = ["loader", "json"] }
+
+# --- appspec site: markdown + theSVG HTTPS + hex signatures ---------------
+pulldown-cmark = "0.13"
+hex = "0.4"
+webpki-roots = "0.26"
 
 # --- TOML-редактирование с сохранением комментариев -----------------------
 # Используется в `appspec bundle add/remove` (в этом релизе — только

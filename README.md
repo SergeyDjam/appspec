@@ -156,6 +156,7 @@ See [`docs/repo.md`](docs/repo.md) for details.
 | `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,export-oci}` | Local / remote SIF repository |
 | `completions <SHELL>` | Generate bash/zsh/fish/elvish/powershell completion |
 | `mcp [ARGS]` | Run the MCP server (`appspec-mcp`) |
+| `site {init,build,check}` | Generate/check a static package storefront |
 
 ## Running instances and cache
 
@@ -189,6 +190,20 @@ Cache locations:
 | icons | `$XDG_CACHE_HOME/appspec/icons` |
 
 `cache clean` never touches bundle persistent state (`$XDG_DATA_HOME/appspec/bundles`).
+
+## Storefront
+
+`appspec site` generates a static package storefront from `appspec repo`
+metadata (HTTP/IPNS runtime, i18n, theSVG icons):
+
+```sh
+appspec site init  --source ./repo --out ./site --lang en,ru
+appspec site build --config ./site/site.toml --out ./site/public --json
+appspec site check --config ./site/site.toml --out ./site/public
+```
+
+See [`docs/site.md`](docs/site.md) and
+[`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).
 
 ## MCP server
 
@@ -605,6 +620,7 @@ Unit tests inside `src/bundle/loader.rs`, `src/bundle/model.rs`,
 - [`docs/spec.md`](docs/spec.md) — `*.appspec` reference (Russian).
 - [`docs/templates.md`](docs/templates.md) — templates, choice, custom (Russian).
 - [`docs/electron.md`](docs/electron.md) — Electron/Chromium build notes (Russian).
+- [`docs/site.md`](docs/site.md) — static package storefront (Russian).
 - [`docs/bundles.md`](docs/bundles.md) — composite environments (Russian).
 - [`docs/macros.md`](docs/macros.md) — macros (Russian).
 - [`docs/engines.md`](docs/engines.md) — buildah/podman/docker (Russian).

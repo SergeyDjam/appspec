@@ -1,0 +1,377 @@
+/* appspec storefront runtime: fetch metadata, reconcile cards, self-update.
+ * Vanilla JS, no frameworks. Untrusted values are written with textContent.
+ */
+(() => {
+  "use strict";
+
+  const body = document.body;
+  const ds = body.dataset;
+  if (!ds.runtimeRefresh) return;
+
+  const kind = ds.runtimeKind || "local";
+  const source = ds.runtimeSource || "";
+  const catalogHref = ds.runtimeCatalog || "data/catalog.json";
+  const linkPrefix = ds.runtimeLinkPrefix || "";
+  const refreshMs = Math.max(60000, parseInt(ds.runtimeRefresh, 10) || 3600000);
+  let lastUpdated = ds.runtimeUpdated || "";
+  let timer = 0;
+  let busy = false;
+  let loaded = false;
+  let etag = "";
+  let failures = 0;
+
+  const statusEl = document.getElementById("runtime-status");
+  const refreshBtn = document.getElementById("runtime-refresh");
+  const banner = document.getElementById("runtime-banner");
+  const grid = document.getElementById("all-packages");
+  const tpl = document.getElementById("card-template");
+  const page = document.querySelector("[data-package-page]");
+  const pageNo = grid ? parseInt(grid.dataset.runtimePage || "0", 10) : 0;
+  const pageSize = grid ? parseInt(grid.dataset.runtimePageSize || "0", 10) : 0;
+  const label = {
+    updated: (statusEl && statusEl.dataset.i18nUpdated) || "Updated",
+    checking: (statusEl && statusEl.dataset.i18nChecking) || "Checking for updates",
+    offline: (statusEl && statusEl.dataset.i18nOffline) || "Source unavailable",
+  };
+
+  const now = () => new Date().toLocaleTimeString();
+  const setStatus = (s) => {
+    if (statusEl) statusEl.textContent = s;
+  };
+  const setField = (root, field, value) => {
+    const el = root.querySelector('[data-field="' + field + '"]');
+    if (el) el.textContent = value;
+  };
+  const safeHttp = (u) =>
+    typeof u === "string" && /^https?:\/\/[^\s"'<>]+$/i.test(u) ? u : "";
+  const safeCid = (c) =>
+    typeof c === "string" && /^[A-Za-z0-9._-]+$/.test(c) ? c : "";
+  const size = (n) => {
+    if (!n) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
+    return (n / (1024 * 1024)).toFixed(1) + " MiB";
+  };
+
+  function endpoint() {
+    if (kind === "local" || !source) return catalogHref;
+    return source.replace(/\/+$/, "") + "/index.json";
+  }
+
+  function cmpVersion(a, b) {
+    const av = String(a.version || "").split(".").map((n) => parseInt(n, 10) || 0);
+    const bv = String(b.version || "").split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(av.length, bv.length); i++) {
+      const d = (av[i] || 0) - (bv[i] || 0);
+      if (d) return d;
+    }
+    const r = String(a.release || "").localeCompare(String(b.release || ""));
+    if (r) return r;
+    return (a.epoch || 0) - (b.epoch || 0);
+  }
+
+  function normalize(data) {
+    if (!data || !data.packages) return null;
+    if (typeof data.schema === "number" && data.schema > 1) return null;
+    const list = [];
+    const pkgs = data.packages;
+    if (Array.isArray(pkgs)) {
+      for (const p of pkgs) {
+        if (!p || !p.name) continue;
+        const vs = Array.isArray(p.versions) ? p.versions.slice().sort(cmpVersion) : [];
+        const v = vs.length ? vs[vs.length - 1] : null;
+        list.push({
+          name: p.name,
+          summary: p.summary || "",
+          license: p.license || "",
+          version: v ? v.version : p.latest || "",
+          release: v ? v.release : "",
+          epoch: v ? v.epoch : 0,
+          arch: v ? v.arch : "",
+          size: v ? (v.kind === "bundle" ? v.bundle_size || v.sif_size : v.sif_size) : 0,
+          cid: (v && v.ipfs_cid) || "",
+          versions: new Set(vs.map((x) => x.version)).size,
+          releases: vs.length,
+          source: p.source_url || p.url || "",
+        });
+      }
+    } else if (typeof pkgs === "object") {
+      for (const name of Object.keys(pkgs).sort()) {
+        const p = pkgs[name] || {};
+        const vs = p.versions && typeof p.versions === "object" ? Object.values(p.versions) : [];
+        vs.sort(cmpVersion);
+        const v = vs.length ? vs[vs.length - 1] : null;
+        list.push({
+          name: name,
+          summary: p.summary || "",
+          license: p.license || "",
+          version: v ? v.version : "",
+          release: v ? v.release : "",
+          epoch: v ? v.epoch : 0,
+          arch: v ? v.arch : "",
+          size: v ? (v.kind === "bundle" ? v.bundle_size || v.sif_size : v.sif_size) : 0,
+          cid: (v && v.ipfs_cid) || "",
+          versions: new Set(vs.map((x) => x.version)).size,
+          releases: vs.length,
+          source: p.url || "",
+        });
+      }
+    } else {
+      return null;
+    }
+    return { updated: data.updated || data.index_updated || "", list: list };
+  }
+
+  function fillCard(card, p) {
+    card.dataset.package = p.name;
+    const title = card.querySelector('[data-field="title"]');
+    if (title) {
+      title.textContent = p.name;
+      title.href = linkPrefix + "p/" + encodeURIComponent(p.name) + "/";
+    }
+    setField(card, "summary", p.summary);
+    setField(card, "version", p.version);
+    setField(card, "arch", p.arch);
+    const lic = card.querySelector('[data-field="license"]');
+    if (lic) {
+      lic.textContent = p.license;
+      lic.hidden = !p.license;
+    }
+    setField(card, "versions", String(p.versions));
+    setField(card, "releases", String(p.releases));
+    const src = card.querySelector('[data-field="source"]');
+    if (src) {
+      const href = safeHttp(p.source);
+      if (href) {
+        src.href = href;
+        src.hidden = false;
+      } else {
+        src.removeAttribute("href");
+        src.hidden = true;
+      }
+    }
+    const start = card.querySelector('[data-field="start"]');
+    if (start) {
+      const cid = safeCid(p.cid);
+      if (cid) {
+        start.href = "appspec://" + cid;
+        start.hidden = false;
+      } else {
+        start.removeAttribute("href");
+        start.hidden = true;
+      }
+    }
+  }
+
+  function fillPage(p) {
+    setField(page, "version", p.version + " (release " + p.release + ", epoch " + p.epoch + ")");
+    setField(page, "arch", p.arch);
+    setField(page, "license", p.license);
+    setField(page, "size", size(p.size));
+    const start = page.querySelector('[data-field="start"]');
+    if (start) {
+      const cid = safeCid(p.cid);
+      if (cid) start.href = "appspec://" + cid;
+      start.hidden = !cid;
+    }
+  }
+
+  function sortGrid() {
+    if (!grid) return;
+    const cards = Array.from(grid.querySelectorAll("[data-package]"));
+    cards.sort((a, b) => (a.dataset.package || "").localeCompare(b.dataset.package || ""));
+    for (const card of cards) grid.appendChild(card);
+  }
+
+  function updateCounts(list) {
+    const versions = list.reduce((n, p) => n + (p.versions || 0), 0);
+    const set = (key, value) => {
+      const el = document.querySelector('[data-count="' + key + '"]');
+      if (el) el.textContent = String(value);
+    };
+    set("packages", list.length);
+    set("versions", versions);
+  }
+
+  function apply(model, force) {
+    if (!force && model.updated && model.updated === lastUpdated) {
+      setStatus(label.updated + " " + now());
+      return;
+    }
+    const existing = Array.from(document.querySelectorAll("[data-package]"));
+    const byName = new Map();
+    for (const card of existing) {
+      if (card.dataset.package) byName.set(card.dataset.package, card);
+    }
+    const visible =
+      grid && pageNo > 0 && pageSize > 0
+        ? model.list.slice((pageNo - 1) * pageSize, pageNo * pageSize)
+        : model.list;
+    const names = new Set();
+    for (const p of visible) {
+      names.add(p.name);
+      let card = byName.get(p.name);
+      if (!card && grid && tpl) {
+        card = tpl.content.firstElementChild.cloneNode(true);
+        grid.appendChild(card);
+      }
+      if (card) {
+        for (const c of existing) {
+          if (c.dataset.package === p.name) fillCard(c, p);
+        }
+        fillCard(card, p);
+      }
+    }
+    if (grid) {
+      for (const card of Array.from(grid.querySelectorAll("[data-package]"))) {
+        if (!names.has(card.dataset.package)) card.remove();
+      }
+      sortGrid();
+    }
+    if (page) {
+      const p = model.list.find((x) => x.name === page.dataset.packagePage);
+      if (p) fillPage(p);
+    }
+    updateCounts(model.list);
+    lastUpdated = model.updated || lastUpdated;
+    setStatus(label.updated + " " + now());
+  }
+
+  function schedule(extra) {
+    clearTimeout(timer);
+    const delay = refreshMs + (extra || 0);
+    timer = setTimeout(() => {
+      if (!document.hidden) tick(false);
+    }, delay);
+  }
+
+  async function request(url, headers) {
+    const ctrl = new AbortController();
+    const abort = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      return await fetch(url, {
+        cache: "no-store",
+        signal: ctrl.signal,
+        headers: headers,
+      });
+    } finally {
+      clearTimeout(abort);
+    }
+  }
+
+  async function loadIndex(headers) {
+    const dir = endpoint();
+    const candidates =
+      kind === "local" || !source
+        ? [dir]
+        : ds.runtimeIndexRoot
+          ? [source.replace(/\/+$/, "")]
+          : [dir, source.replace(/\/+$/, "")];
+    let last = null;
+    for (const url of candidates) {
+      try {
+        const res = await request(url, headers);
+        if (res.status === 304 || res.ok) return res;
+        last = new Error("HTTP " + res.status);
+      } catch (e) {
+        last = e;
+      }
+    }
+    throw last || new Error("fetch failed");
+  }
+
+  async function tick(force) {
+    if (busy) return;
+    busy = true;
+    setStatus(label.checking);
+    let failed = false;
+    try {
+      const headers = { accept: "application/json" };
+      if (etag) headers["if-none-match"] = etag;
+      const res = await loadIndex(headers);
+      if (res.status === 304) {
+        if (banner) banner.hidden = true;
+        failures = 0;
+        setStatus(label.updated + " " + now());
+        return;
+      }
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      if (res.headers && typeof res.headers.get === "function") {
+        const next = res.headers.get("etag");
+        if (next) etag = next;
+      }
+      const data = await res.json();
+      try {
+        localStorage.setItem("appspec-runtime:" + endpoint(), JSON.stringify(data));
+      } catch (e) {
+        /* storage disabled */
+      }
+      const model = normalize(data);
+      if (!model) throw new Error("unsupported data");
+      if (banner) banner.hidden = true;
+      loaded = true;
+      failures = 0;
+      apply(model, force);
+    } catch (e) {
+      failed = true;
+      failures = Math.min(failures + 1, 2);
+      if (!loaded) storeLoad();
+      if (banner) banner.hidden = false;
+      setStatus(label.offline);
+    } finally {
+      busy = false;
+      schedule(failed ? refreshMs * (1 << failures) : 0);
+    }
+  }
+
+  function storeLoad() {
+    try {
+      const raw = localStorage.getItem("appspec-runtime:" + endpoint());
+      if (!raw) return;
+      const model = normalize(JSON.parse(raw));
+      if (model) {
+        loaded = true;
+        apply(model, false);
+      }
+    } catch (e) {
+      /* ignore corrupt cache */
+    }
+  }
+
+  function setupServiceWorker(path) {
+    const banner = document.getElementById("runtime-update");
+    const show = () => {
+      if (banner) banner.hidden = false;
+    };
+    navigator.serviceWorker
+      .register(path)
+      .then((reg) => {
+        if (reg.waiting && navigator.serviceWorker.controller) show();
+        reg.addEventListener("updatefound", () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener("statechange", () => {
+            if (installing.state === "installed" && navigator.serviceWorker.controller) {
+              show();
+            }
+          });
+        });
+      })
+      .catch(() => undefined);
+    const reload = document.getElementById("runtime-update-reload");
+    if (reload) reload.addEventListener("click", () => window.location.reload());
+  }
+
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", () => tick(true));
+  }
+  const swPath = ds.runtimeSw || "";
+  if (swPath && "serviceWorker" in navigator) {
+    setupServiceWorker(swPath);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) tick(false);
+  });
+
+  tick(false);
+})();

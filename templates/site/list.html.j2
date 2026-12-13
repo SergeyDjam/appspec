@@ -1,0 +1,25 @@
+{% extends "base.html.j2" %}
+{% import "macros.html.j2" as ui with context %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="breadcrumb">
+  <a href="{{ home_href }}">{{ strings['nav.home'] }}</a>
+  <span aria-hidden="true">/</span>
+  <span>{{ heading }}</span>
+</nav>
+<h1 class="page-title">{{ heading }}{% if search_page %} <span id="search-count" class="search-count" aria-live="polite"></span>{% endif %}</h1>
+{% if cards %}
+<div class="grid"{% if search_page %} id="all-packages"{% endif %}>
+  {% for p in cards %}{{ ui.card(p) }}{% endfor %}
+</div>
+{% if search_page %}<p id="search-empty" class="empty" hidden>{{ strings['search.empty'] }}</p>{% endif %}
+{% else %}
+<p class="empty">{{ strings['label.no_description'] }}</p>
+{% endif %}
+{% if pagination %}
+<nav class="pagination" aria-label="{{ strings['nav.pagination'] }}">
+  {% if pagination.prev %}<a class="btn" rel="prev" href="{{ pagination.prev }}">{{ strings['nav.prev'] }}</a>{% endif %}
+  <span class="pagination-status">{{ strings['nav.page'] }} {{ pagination.page }} / {{ pagination.total }}</span>
+  {% if pagination.next %}<a class="btn" rel="next" href="{{ pagination.next }}">{{ strings['nav.next'] }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

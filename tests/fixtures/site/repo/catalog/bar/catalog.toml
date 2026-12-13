@@ -1,0 +1,12 @@
+schema = 1
+
+[app]
+display_name = "Bar"
+categories = ["cli"]
+summary = "Bar CLI tool"
+license = "GPL-2.0-or-later"
+
+[[screenshots]]
+file = "screenshots/01-run.png"
+alt = "Bar help output"
+caption = "bar --help"

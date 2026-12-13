@@ -16,6 +16,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 
 use crate::spec::Spec;
+use appspec::site;
 
 // ===========================================================================
 // CLI
@@ -33,6 +34,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Cmd {
     /// Сгенерировать Dockerfile + launcher (без сборки)
     Gen { spec: PathBuf },
@@ -188,6 +190,12 @@ enum Cmd {
     Bundle {
         #[command(subcommand)]
         cmd: bundle::BundleCommand,
+    },
+
+    /// Статическая витрина пакетов репозитория
+    Site {
+        #[command(subcommand)]
+        cmd: site::cli::Command,
     },
 
     /// Управление локальным репозиторием SIF
@@ -366,6 +374,7 @@ fn main() {
         Cmd::Mcp { args } => cmd_mcp(&args).map(|_| 0),
 
         Cmd::Bundle { cmd } => bundle::run(cmd),
+        Cmd::Site { cmd } => site::run(cmd),
 
         Cmd::Repo { cmd } => match cmd {
             repo::RepoCommand::Add(a) => cmd_repo_add(a),
