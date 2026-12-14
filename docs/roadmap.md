@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2026-12-12**, appspec **0.6.37**.
+Актуально на **2026-12-14**, appspec **0.6.38**.
 
 Приоритеты:
 
@@ -26,6 +26,8 @@
   `appspec mcp`, workspace-сборка, CI-тесты.
 - 0.6.37: `appspec-site` влит в `appspec/src/site/`; добавлена команда
   `appspec site` (init/build/check), assets/templates/i18n и фикстуры.
+- 0.6.38: схема `appspec://CID` (run + scheme install), RSS/Atom ленты,
+  GitHub Pages workflow для `appspec site`.
 
 ## Осталось из прежнего плана
 
@@ -61,7 +63,7 @@
 
 - MCP: MCP Tasks extension, локализация промптов (`T7.5`), перевод
   write-операций на библиотечный API (`T7.1c`).
-- Storefront: T8 — дополнительные языки, RSS/Atom и внешняя тема `--theme`.
+- Storefront: T8 — дополнительные языки и внешняя тема `--theme`.
 - Обновить `docs/repo.md` (устаревшие «76 тестов», «HTTP only»).
 - Обновить/архивировать `SUMMARY_AND_ROADMAP.md`, `appspec-latest-files.tar.gz`.
 - CI: mock-smoke и nightly `--full` с apptainer/buildah.

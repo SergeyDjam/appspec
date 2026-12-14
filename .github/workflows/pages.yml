@@ -1,0 +1,85 @@
+name: pages
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "src/site/**"
+      - "assets/**"
+      - "templates/site/**"
+      - "i18n/**"
+      - "docs/site.md"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build site
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pages
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build appspec
+        run: cargo build --release --locked -p appspec
+
+      - name: Generate storefront
+        env:
+          SITE_SOURCE: ${{ vars.APPSPEC_SITE_SOURCE }}
+        run: |
+          set -eu
+          SRC="${SITE_SOURCE:-tests/fixtures/site/repo}"
+          BASE="${{ steps.pages.outputs.base_url }}"
+          if [ -z "$BASE" ]; then
+            BASE="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          fi
+          echo "site source: $SRC"
+          echo "site base:   $BASE"
+          ./target/release/appspec site build \
+            --root "$SRC" \
+            --out _site \
+            --lang en,ru \
+            --search \
+            --base-url "$BASE" \
+            --json
+          ./target/release/appspec site check \
+            --root "$SRC" \
+            --out _site \
+            --lang en,ru \
+            --search \
+            --base-url "$BASE"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: deploy pages
+    needs: build
+    runs-on: ubuntu-22.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

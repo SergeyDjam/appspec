@@ -198,6 +198,12 @@ enum Cmd {
         cmd: site::cli::Command,
     },
 
+    /// Управление URI-схемой appspec://
+    Scheme {
+        #[command(subcommand)]
+        cmd: SchemeCommand,
+    },
+
     /// Управление локальным репозиторием SIF
     Repo {
         #[command(subcommand)]
@@ -229,6 +235,23 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum SchemeCommand {
+    /// Установить обработчик appspec://
+    Install {
+        /// Системная установка (/usr/share/applications)
+        #[arg(long)]
+        global: bool,
+    },
+    /// Удалить обработчик appspec://
+    Uninstall {
+        #[arg(long)]
+        global: bool,
+    },
+    /// Показать статус обработчика
+    Status,
 }
 
 // ===========================================================================
@@ -375,6 +398,7 @@ fn main() {
 
         Cmd::Bundle { cmd } => bundle::run(cmd),
         Cmd::Site { cmd } => site::run(cmd),
+        Cmd::Scheme { cmd } => cmd_scheme(cmd).map(|_| 0),
 
         Cmd::Repo { cmd } => match cmd {
             repo::RepoCommand::Add(a) => cmd_repo_add(a),
@@ -1162,6 +1186,9 @@ fn cmd_run(
     build: bool,
     dry_run: bool,
 ) -> Result<()> {
+    if let Some(cid) = spec.strip_prefix("appspec://") {
+        return cmd_run_appspec_uri(cid, dry_run);
+    }
     if is_package_name(spec) {
         if build {
             log("warning: --build applies only to local .appspec; package run uses the repository version");
@@ -2265,6 +2292,157 @@ fn cmd_clean_bundle(bundle_path: &Path, purge: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn cmd_run_appspec_uri(cid: &str, dry_run: bool) -> Result<()> {
+    let cid = cid.trim();
+    if cid.is_empty() {
+        bail!("appspec://: пустой CID");
+    }
+    if cid.contains('/') || cid.contains("..") {
+        bail!("appspec://: недопустимый CID `{cid}`");
+    }
+    crate::repo::ipfs::validate_cid(cid)?;
+
+    let dir = run_cache_dir().join("uri").join(cid);
+    fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let fetched = dir.join(format!("{cid}.sif"));
+    if !fetched.is_file() {
+        log(format!("appspec://: fetching {} via IPFS", cid));
+        crate::repo::ipfs::cat_to_file(cid, &fetched)?;
+    }
+
+    let spec_text = spec_text_from_sif(&fetched)?;
+    let spec = crate::load_spec_from_text(&spec_text)?;
+    let spec_path = dir.join("spec.appspec");
+    write_if_changed(&spec_path, spec_text.as_bytes())?;
+
+    let sif_name = spec.sif_file();
+    if Path::new(&sif_name).is_absolute() || sif_name.split('/').any(|p| p == "..") {
+        bail!(
+            "appspec://{}: недопустимый sif_file `{}` в SIF-лейблах",
+            cid,
+            sif_name
+        );
+    }
+    let sif = dir.join(&sif_name);
+    if sif != fetched {
+        if let Some(p) = sif.parent() {
+            fs::create_dir_all(p)?;
+        }
+        fs::copy(&fetched, &sif)
+            .with_context(|| format!("copy {} → {}", fetched.display(), sif.display()))?;
+    }
+
+    if dry_run {
+        log(format!(
+            "dry-run: fetched {}; spec={} sif={}",
+            cid,
+            spec_path.display(),
+            sif.display()
+        ));
+        return Ok(());
+    }
+    cmd_run_app(&spec_path, false)
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&paths) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn scheme_desktop_path(global: bool) -> Result<PathBuf> {
+    let dir = if global {
+        PathBuf::from("/usr/share/applications")
+    } else {
+        crate::templates::xdg_data_home()
+            .ok_or_else(|| anyhow!("$HOME/XDG_DATA_HOME не установлен"))?
+            .join("applications")
+    };
+    Ok(dir.join("appspec-uri-handler.desktop"))
+}
+
+fn cmd_scheme(cmd: SchemeCommand) -> Result<()> {
+    match cmd {
+        SchemeCommand::Status => {
+            let user = scheme_desktop_path(false)?;
+            println!(
+                "user:   {} ({})",
+                user.display(),
+                if user.is_file() {
+                    "installed"
+                } else {
+                    "missing"
+                }
+            );
+            let global = scheme_desktop_path(true)?;
+            println!(
+                "global: {} ({})",
+                global.display(),
+                if global.is_file() {
+                    "installed"
+                } else {
+                    "missing"
+                }
+            );
+            Ok(())
+        }
+        SchemeCommand::Uninstall { global } => {
+            let path = scheme_desktop_path(global)?;
+            if path.is_file() {
+                fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+                log(format!("removed {}", path.display()));
+            } else {
+                log(format!("not installed: {}", path.display()));
+            }
+            if let Some(bin) = find_in_path("update-desktop-database") {
+                let dir = path.parent().unwrap_or(Path::new("."));
+                let _ = Command::new(bin).arg(dir).status();
+            }
+            Ok(())
+        }
+        SchemeCommand::Install { global } => {
+            let path = scheme_desktop_path(global)?;
+            if let Some(p) = path.parent() {
+                fs::create_dir_all(p).with_context(|| format!("creating {}", p.display()))?;
+            }
+            let exe = std::env::current_exe().context("current_exe")?;
+            let exe = exe.display().to_string();
+            let content = format!(
+                "[Desktop Entry]\n\
+                 Type=Application\n\
+                 Name=Appspec package\n\
+                 Comment=Open appspec://CID packages\n\
+                 Exec=\"{exe}\" run %u\n\
+                 MimeType=x-scheme-handler/appspec;\n\
+                 NoDisplay=true\n\
+                 Terminal=false\n"
+            );
+            fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
+            log(format!("installed {}", path.display()));
+
+            if let Some(bin) = find_in_path("update-desktop-database") {
+                let dir = path.parent().unwrap_or(Path::new("."));
+                let _ = Command::new(bin).arg(dir).status();
+            }
+            if let Some(bin) = find_in_path("xdg-mime") {
+                let _ = Command::new(bin)
+                    .args([
+                        "default",
+                        "appspec-uri-handler.desktop",
+                        "x-scheme-handler/appspec",
+                    ])
+                    .status();
+            }
+            Ok(())
+        }
+    }
 }
 
 fn cmd_ipfs_publish(spec_path: &Path, no_pin: bool) -> Result<()> {

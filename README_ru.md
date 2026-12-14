@@ -155,6 +155,7 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 | `completions <SHELL>` | Сгенерировать bash/zsh/fish/elvish/powershell-completion |
 | `mcp [ARGS]` | Запустить MCP-сервер (`appspec-mcp`) |
 | `site {init,build,check}` | Сгенерировать/проверить статическую витрину пакетов |
+| `scheme {install,uninstall,status}` | Зарегистрировать обработчик `appspec://CID` |
 
 ## Запущенные контейнеры и кеш
 
@@ -199,6 +200,10 @@ appspec site init  --source ./repo --out ./site --lang en,ru
 appspec site build --config ./site/site.toml --out ./site/public --json
 appspec site check --config ./site/site.toml --out ./site/public
 ```
+
+Витрина также генерирует RSS/Atom (`--no-feeds` отключает).
+`appspec scheme install` регистрирует обработчик `appspec://CID`, который
+использует кнопка «Старт».
 
 См. [`docs/site.md`](docs/site.md) и
 [`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).

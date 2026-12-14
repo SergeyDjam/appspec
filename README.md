@@ -157,6 +157,7 @@ See [`docs/repo.md`](docs/repo.md) for details.
 | `completions <SHELL>` | Generate bash/zsh/fish/elvish/powershell completion |
 | `mcp [ARGS]` | Run the MCP server (`appspec-mcp`) |
 | `site {init,build,check}` | Generate/check a static package storefront |
+| `scheme {install,uninstall,status}` | Register the `appspec://CID` URI handler |
 
 ## Running instances and cache
 
@@ -201,6 +202,10 @@ appspec site init  --source ./repo --out ./site --lang en,ru
 appspec site build --config ./site/site.toml --out ./site/public --json
 appspec site check --config ./site/site.toml --out ./site/public
 ```
+
+Storefront also generates RSS/Atom feeds (`--no-feeds` to disable).
+`appspec scheme install` registers the `appspec://CID` handler used by the
+site’s “Start” button.
 
 See [`docs/site.md`](docs/site.md) and
 [`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).
