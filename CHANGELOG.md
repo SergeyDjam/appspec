@@ -5,13 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.39] - 2026-12-14
+## [0.6.40] - 2026-12-14
 
 ### Fixed
 
 - **RSS/Atom subscription is now visible on the site.** In addition to the
-  `<link rel="alternate">` tags, every page header shows localized
-  `RSS`/`Atom` links (`.feed-link`) pointing to the per-locale feeds.
+  `<link rel="alternate">` tags, every page header shows a single localized
+  subscription icon (`.feed-link`) pointing to the per-locale RSS feed;
+  Atom remains available via `<link rel="alternate">`.
 
 ### Changed
 
@@ -20,9 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   x86_64 `appspec` artifact built by the existing `build` matrix job and
   runs `appspec site build/check` with that binary.
   - `pages-build` extracts `appspec-x86_64` from the build artifact;
+  - `pages-build` declares `environment: github-pages`, so an
+    environment-scoped `APPSPEC_SITE_SOURCE` is visible to `${{ vars.* }}`;
+  - uses `--source "$SRC"` (path, `http(s)://`, `ipns://`) instead of
+    `--root`, so the source comes from `APPSPEC_SITE_SOURCE` rather than the
+    fixture fallback;
   - `pages` deploys the resulting `_site` via `actions/deploy-pages@v4`.
 
-## [0.6.38] - 2026-12-14
+## [0.6.39] - 2026-12-14
 
 ### Added
 
@@ -43,6 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `appspec site init` writes `feeds = true` into `site.toml`.
 - Storefront docs describe feeds and URI handler installation.
+
+## [0.6.38] - 2026-12-12
+
+### Changed
+
+- Maintenance release before the 0.6.39 storefront metadata
+  (`appspec://`, feeds, Pages) changes.
 
 ## [0.6.37] - 2026-12-12
 

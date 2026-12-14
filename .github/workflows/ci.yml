@@ -224,6 +224,8 @@ jobs:
       contents: read
       pages: write
       id-token: write
+    environment:
+      name: github-pages
     concurrency:
       group: pages
       cancel-in-progress: false
@@ -263,14 +265,14 @@ jobs:
           echo "site source: $SRC"
           echo "site base:   $BASE"
           "$APPSPEC_BIN" site build \
-            --root "$SRC" \
+            --source "$SRC" \
             --out _site \
             --lang en,ru \
             --search \
             --base-url "$BASE" \
             --json
           "$APPSPEC_BIN" site check \
-            --root "$SRC" \
+            --source "$SRC" \
             --out _site \
             --lang en,ru \
             --search \

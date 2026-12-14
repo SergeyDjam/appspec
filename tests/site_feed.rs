@@ -40,9 +40,9 @@ fn rss_and_atom_feeds_are_written_per_locale() {
     let index = std::fs::read_to_string(out.path.join("index.html")).unwrap();
     assert!(index.contains("application/rss+xml"));
     assert!(index.contains("application/atom+xml"));
-    assert!(index.contains("class=\"feed-link\""));
+    assert_eq!(index.matches("class=\"feed-link\"").count(), 1);
     assert!(index.contains("href=\"feed.xml\""));
-    assert!(index.contains("href=\"atom.xml\""));
+    assert!(index.contains("title=\"RSS / Atom\""));
 }
 
 #[test]

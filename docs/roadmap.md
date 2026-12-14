@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2026-12-14**, appspec **0.6.39**.
+Актуально на **2026-12-14**, appspec **0.6.40**.
 
 Приоритеты:
 
@@ -26,10 +26,12 @@
   `appspec mcp`, workspace-сборка, CI-тесты.
 - 0.6.37: `appspec-site` влит в `appspec/src/site/`; добавлена команда
   `appspec site` (init/build/check), assets/templates/i18n и фикстуры.
-- 0.6.38: схема `appspec://CID` (run + scheme install), RSS/Atom ленты,
+- 0.6.38: maintenance release.
+- 0.6.39: схема `appspec://CID` (run + scheme install), RSS/Atom ленты,
   GitHub Pages workflow для `appspec site`.
-- 0.6.39: видимые RSS/Atom ссылки в шапке сайта; pages CI переиспользует
-  готовый x86_64-бинарь appspec из build-матрицы.
+- 0.6.40: единая RSS/Atom иконка в шапке сайта; pages CI переиспользует
+  готовый x86_64-бинарь appspec из build-матрицы и берёт источник из
+  `APPSPEC_SITE_SOURCE` через `--source`.
 
 ## Осталось из прежнего плана
 
