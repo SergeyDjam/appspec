@@ -210,6 +210,91 @@ jobs:
           retention-days: 14
 
   # -------------------------------------------------------------------------
+  # GitHub Pages: uses the x86_64 appspec binary built by the `build` job.
+  # -------------------------------------------------------------------------
+  pages-build:
+    name: build pages
+    needs: build
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: appspec-x86_64
+          path: dist
+
+      - name: Extract appspec binary
+        run: |
+          set -eu
+          tar -xzf dist/appspec-*-linux-x86_64.tar.gz -C dist
+          BIN=$(find dist -maxdepth 2 -type f -path '*/appspec' -perm -u+x | head -1)
+          test -n "$BIN"
+          chmod +x "$BIN"
+          echo "APPSPEC_BIN=$BIN" >> "$GITHUB_ENV"
+          echo "using $BIN"
+          "$BIN" --version
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Generate storefront
+        env:
+          SITE_SOURCE: ${{ vars.APPSPEC_SITE_SOURCE }}
+        run: |
+          set -eu
+          SRC="${SITE_SOURCE:-tests/fixtures/site/repo}"
+          BASE="${{ steps.pages.outputs.base_url }}"
+          if [ -z "$BASE" ]; then
+            BASE="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          fi
+          echo "site source: $SRC"
+          echo "site base:   $BASE"
+          "$APPSPEC_BIN" site build \
+            --root "$SRC" \
+            --out _site \
+            --lang en,ru \
+            --search \
+            --base-url "$BASE" \
+            --json
+          "$APPSPEC_BIN" site check \
+            --root "$SRC" \
+            --out _site \
+            --lang en,ru \
+            --search \
+            --base-url "$BASE"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  pages:
+    name: deploy pages
+    needs: pages-build
+    runs-on: ubuntu-22.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  # -------------------------------------------------------------------------
   # Release: по тегу v* публикуем всё в GitHub Releases
   # -------------------------------------------------------------------------
   release:

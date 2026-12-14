@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.39] - 2026-12-14
+
+### Fixed
+
+- **RSS/Atom subscription is now visible on the site.** In addition to the
+  `<link rel="alternate">` tags, every page header shows localized
+  `RSS`/`Atom` links (`.feed-link`) pointing to the per-locale feeds.
+
+### Changed
+
+- **GitHub Pages CI no longer rebuilds appspec.** The separate
+  `pages.yml` workflow was removed; `pages-build` in `ci.yml` reuses the
+  x86_64 `appspec` artifact built by the existing `build` matrix job and
+  runs `appspec site build/check` with that binary.
+  - `pages-build` extracts `appspec-x86_64` from the build artifact;
+  - `pages` deploys the resulting `_site` via `actions/deploy-pages@v4`.
+
 ## [0.6.38] - 2026-12-14
 
 ### Added
@@ -18,9 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `/feed.xml`, `/atom.xml` and `/<lang>/feed.xml`, `/atom.xml`;
   - `rel="alternate"` links in `<head>`;
   - `--no-feeds` / `[site] feeds = false` to disable.
-- **GitHub Pages workflow** (`.github/workflows/pages.yml`): builds
-  `appspec`, runs `appspec site build/check` from
-  `vars.APPSPEC_SITE_SOURCE` (default fixture), uploads and deploys Pages.
+- **GitHub Pages deployment** for the storefront (`actions/configure-pages`,
+  `upload-pages-artifact`, `deploy-pages`), generating `appspec site` from
+  `vars.APPSPEC_SITE_SOURCE` (default fixture).
 
 ### Changed
 
