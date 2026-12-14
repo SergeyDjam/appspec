@@ -1,7 +1,7 @@
 schema: spec-driven
 created: 2026-12-09
 context: |
-  Project: appspec — Rust CLI (v0.6.38) that turns declarative TOML specs
+  Project: appspec — Rust CLI (v0.6.39) that turns declarative TOML specs
   (`.appspec`) into Apptainer SIF images, composable bundles and a
   content-addressed repository (index.json + meta.json + blobs, ed25519/JCS
   signatures, HTTP/IPFS/IPNS/OCI transports).
@@ -15,7 +15,7 @@ context: |
   repository metadata, with HTTP/IPNS runtime, i18n and theSVG icons.
   appspec remains the ONLY executor of builds and repository mutations.
   Current source of truth: appspec/Cargo.toml + appspec/CHANGELOG.md
-  (0.6.38, 2026-12-14). SUMMARY_AND_ROADMAP.md is an archived 18.11 snapshot.
+  (0.6.39, 2026-12-14). SUMMARY_AND_ROADMAP.md is an archived 18.11 snapshot.
 rules:
   specs:
     - Every requirement MUST be observable in MCP protocol output, config,
