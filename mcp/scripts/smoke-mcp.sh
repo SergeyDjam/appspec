@@ -42,7 +42,7 @@ echo "smoke-mcp: using $BIN" >&2
 cat > "$TMP/appspec" <<'EOF'
 #!/bin/sh
 if [ "$1" = "--version" ]; then
-  echo "appspec 0.6.39"
+  echo "appspec 0.6.40"
 fi
 exit 0
 EOF
@@ -70,5 +70,5 @@ if ! grep -q '"serverInfo"' "$TMP/out"; then
     exit 1
 fi
 grep -q '"appspec_health"' "$TMP/out"
-grep -q '0.6.39' "$TMP/out"
+grep -q '0.6.40' "$TMP/out"
 echo "smoke-mcp: ok"

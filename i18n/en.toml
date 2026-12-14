@@ -110,5 +110,4 @@ title = "Page not found"
 text = "The requested page does not exist. Return to the catalog."
 
 [feed]
-rss = "RSS feed"
-atom = "Atom feed"
+subscribe = "RSS / Atom"

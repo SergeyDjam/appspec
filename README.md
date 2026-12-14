@@ -207,6 +207,10 @@ Storefront also generates RSS/Atom feeds (`--no-feeds` to disable).
 `appspec scheme install` registers the `appspec://CID` handler used by the
 site’s “Start” button.
 
+GitHub Pages is deployed by the `pages-build`/`pages` jobs in `ci.yml`.
+Set the environment variable `APPSPEC_SITE_SOURCE` (path, `http(s)://` or
+`ipns://`); Pages reuses the x86_64 `appspec` artifact from the `build` job.
+
 See [`docs/site.md`](docs/site.md) and
 [`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).
 

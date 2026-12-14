@@ -65,7 +65,8 @@ appspec site check --config site/site.toml --out site/public
 ```
 
 Отключить: `--no-feeds` или `[site] feeds = false` в `site.toml`.
-В `<head>` добавляются `rel="alternate"` ссылки на RSS и Atom.
+В `<head>` добавляются `rel="alternate"` ссылки на RSS и Atom, а в шапке
+показывается одна иконка подписки (RSS; Atom доступен через `<link>`).
 
 ## 3. Маршруты
 

@@ -79,8 +79,13 @@ img { max-width: 100%; height: auto; }
   gap: 10px;
 }
 .feed-link {
-  white-space: nowrap;
-  font-size: .85rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
   color: var(--muted);
   text-decoration: none;
 }
