@@ -44,6 +44,9 @@ pub fn render(cfg: &Config, model: &CatalogModel, source: &Source, out: &Path) -
     write_package_meta(model, out)?;
     write_sitemap(cfg, model, out)?;
     write_robots(cfg, out)?;
+    if cfg.feeds {
+        super::feed::write(cfg, model, out)?;
+    }
     write_nojekyll(out)?;
     let env = build_env()?;
     let mut pages = 0usize;
@@ -616,6 +619,14 @@ fn base_ctx(
     );
     ctx.insert("csp", Value::from(build_csp(cfg)));
     ctx.insert("search_enabled", Value::from(cfg.search));
+    ctx.insert(
+        "feed_rss_href",
+        Value::from(format!("{root_prefix}{locale_prefix}feed.xml")),
+    );
+    ctx.insert(
+        "feed_atom_href",
+        Value::from(format!("{root_prefix}{locale_prefix}atom.xml")),
+    );
     let json_ld = json!({
         "@context": "https://schema.org",
         "@type": "WebSite",
@@ -1149,6 +1160,7 @@ mod tests {
             out: "public".into(),
             page_size: 48,
             search: false,
+            feeds: true,
             theme: "default".into(),
             strict: false,
             clean: false,

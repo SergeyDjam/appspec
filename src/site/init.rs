@@ -165,6 +165,7 @@ fn render_site_toml(source: &SourceSpec, refresh: &str, languages: &[String]) ->
         Value::Array(languages.iter().cloned().map(Value::String).collect()),
     );
     site.insert("out".into(), Value::String("public".into()));
+    site.insert("feeds".into(), Value::Boolean(true));
     root.insert("site".into(), Value::Table(site));
 
     let mut src = toml::map::Map::new();

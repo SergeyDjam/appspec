@@ -188,6 +188,31 @@ pub fn list_pinned() -> Result<std::collections::HashSet<String>> {
     Ok(set)
 }
 
+pub fn cat_to_file(cid: &str, dst: &Path) -> Result<()> {
+    let bin = ipfs_bin();
+    if !which_ipfs() {
+        bail!("`{}` not found in PATH; required for IPFS ops", bin);
+    }
+    if let Some(p) = dst.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    let file = std::fs::File::create(dst)?;
+    let out = Command::new(&bin)
+        .args(["cat", cid])
+        .stdout(file)
+        .output()
+        .with_context(|| format!("spawning {} cat {}", bin, cid))?;
+    if !out.status.success() {
+        bail!(
+            "{} cat {} failed: {}",
+            bin,
+            cid,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 pub fn cat(cid: &str) -> Result<Vec<u8>> {
     let bin = ipfs_bin();
     if !which_ipfs() {

@@ -21,6 +21,7 @@ pub struct Config {
     pub out: PathBuf,
     pub page_size: usize,
     pub search: bool,
+    pub feeds: bool,
     pub theme: String,
     pub strict: bool,
     pub clean: bool,
@@ -90,6 +91,8 @@ struct RawSite {
     page_size: usize,
     #[serde(default)]
     search: bool,
+    #[serde(default)]
+    feeds: Option<bool>,
     #[serde(default = "default_theme")]
     theme: String,
 }
@@ -154,6 +157,7 @@ impl Default for RawSite {
             out: default_out(),
             page_size: default_page_size(),
             search: false,
+            feeds: None,
             theme: default_theme(),
         }
     }
@@ -331,6 +335,11 @@ impl Config {
             out: args.out.clone().unwrap_or(raw.site.out),
             page_size: args.page_size.unwrap_or(raw.site.page_size),
             search: args.search || raw.site.search,
+            feeds: if args.no_feeds {
+                false
+            } else {
+                raw.site.feeds.unwrap_or(true)
+            },
             theme: raw.site.theme,
             strict: args.strict,
             clean: args.clean,

@@ -55,6 +55,18 @@ appspec site check --config site/site.toml --out site/public
 Рантайм включён по умолчанию; `--no-runtime` даёт чистый SSG без `.js`.
 `--refresh 2h` переопределяет интервал.
 
+### RSS/Atom
+
+По умолчанию генерируются обе ленты для каждой локали:
+
+```
+/feed.xml, /atom.xml
+/ru/feed.xml, /ru/atom.xml
+```
+
+Отключить: `--no-feeds` или `[site] feeds = false` в `site.toml`.
+В `<head>` добавляются `rel="alternate"` ссылки на RSS и Atom.
+
 ## 3. Маршруты
 
 | Маршрут | Содержимое |
@@ -70,6 +82,7 @@ appspec site check --config site/site.toml --out site/public
 | `/a/<letter>/` | первая буква имени |
 | `/page/<n>/` | пагинация (page_size, prev/next) |
 | `/ru/...` | те же маршруты на русском |
+| `feed.xml`, `atom.xml` | RSS / Atom (каждая локаль, `--no-feeds`) |
 | `404.html` | ошибка |
 
 ## 4. Конфиг `site.toml`
@@ -81,6 +94,7 @@ schema = 1
 title = "Appspec Store"
 languages = ["en", "ru"]
 out = "public"
+feeds = true
 
 [source]
 kind = "ipns"
@@ -148,6 +162,26 @@ same-origin оболочки (CSS/JS/HTML), JSON-файлы не кэширую�
 
 ## 7. `appspec://`
 
-Кнопка «Старт» ведёт на `appspec://<cid>`; обработчик схемы скачивает и
-запускает пакет. Отдельные кнопки install/run не выводятся. Если обработчик не
-зарегистрирован, кнопка остаётся обычной ссылкой — CID можно скопировать.
+Кнопка «Старт» ведёт на `appspec://<cid>`; обработчик схемы скачивает SIF по
+IPFS CID, восстанавливает спек из SIF-лейблов и запускает пакет.
+
+```sh
+# зарегистрировать обработчик для текущего пользователя
+appspec scheme install
+
+# проверить/удалить
+appspec scheme status
+appspec scheme uninstall
+
+# ручной запуск (в т.ч. из браузера)
+appspec run appspec://bafy...
+```
+
+`scheme install` создаёт
+`$XDG_DATA_HOME/applications/appspec-uri-handler.desktop` с
+`MimeType=x-scheme-handler/appspec;` и вызывает `update-desktop-database`/
+`xdg-mime`, если они есть. Для системной установки — `--global`.
+
+`appspec run appspec://<cid>` использует `ipfs cat` для загрузки SIF и
+`apptainer inspect` для извлечения спека. Если обработчик не зарегистрирован,
+ссылка остаётся обычной — CID можно скопировать.

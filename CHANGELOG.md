@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.38] - 2026-12-14
+
+### Added
+
+- **`appspec://CID` support.** `appspec run appspec://<cid>` fetches the SIF
+  via IPFS (`ipfs cat`), restores the spec from SIF labels and runs it from
+  the URI cache. `appspec scheme install|uninstall|status` registers a
+  `x-scheme-handler/appspec` desktop handler; the generated site’s “Start”
+  button now has a working target.
+- **RSS 2.0 and Atom feeds** for the storefront:
+  - `/feed.xml`, `/atom.xml` and `/<lang>/feed.xml`, `/atom.xml`;
+  - `rel="alternate"` links in `<head>`;
+  - `--no-feeds` / `[site] feeds = false` to disable.
+- **GitHub Pages workflow** (`.github/workflows/pages.yml`): builds
+  `appspec`, runs `appspec site build/check` from
+  `vars.APPSPEC_SITE_SOURCE` (default fixture), uploads and deploys Pages.
+
+### Changed
+
+- `appspec site init` writes `feeds = true` into `site.toml`.
+- Storefront docs describe feeds and URI handler installation.
+
 ## [0.6.37] - 2026-12-12
 
 ### Added

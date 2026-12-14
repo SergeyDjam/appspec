@@ -125,6 +125,10 @@ pub struct BuildArgs {
     #[arg(long)]
     pub search: bool,
 
+    /// Не генерировать RSS/Atom ленты
+    #[arg(long = "no-feeds")]
+    pub no_feeds: bool,
+
     /// Включить клиентский рантайм (по умолчанию включён)
     #[arg(long, conflicts_with = "no_runtime")]
     pub runtime: bool,

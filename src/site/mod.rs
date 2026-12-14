@@ -8,6 +8,7 @@ pub mod assets;
 pub mod catalog;
 pub mod cli;
 pub mod config;
+pub mod feed;
 pub mod http;
 pub mod i18n;
 pub mod init;

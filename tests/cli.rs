@@ -669,3 +669,108 @@ fn cache_clean_filters_by_age_name_and_size() {
     assert!(!root.join("big").exists());
     assert!(root.join("small").exists());
 }
+
+#[test]
+fn scheme_install_and_uninstall_write_desktop_handler() {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("data");
+
+    let mut cmd = appspec();
+    cmd.env("XDG_DATA_HOME", &data).args(["scheme", "install"]);
+    cmd.assert()
+        .success()
+        .stderr(predicate::str::contains("installed"));
+
+    let desktop = data.join("applications/appspec-uri-handler.desktop");
+    assert!(desktop.is_file());
+    let text = fs::read_to_string(&desktop).unwrap();
+    assert!(text.contains("MimeType=x-scheme-handler/appspec;"));
+    assert!(text.contains(" run %u"));
+
+    appspec()
+        .env("XDG_DATA_HOME", &data)
+        .args(["scheme", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("installed"));
+
+    appspec()
+        .env("XDG_DATA_HOME", &data)
+        .args(["scheme", "uninstall"])
+        .assert()
+        .success();
+    assert!(!desktop.exists());
+}
+
+#[test]
+fn run_appspec_uri_fetches_sif_and_runs() {
+    use base64::Engine as _;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let data = dir.path().join("data");
+    fs::create_dir_all(&data).unwrap();
+
+    let spec_text = r#"
+[package]
+name = "uri-demo"
+version = "1.0.0"
+
+[build]
+base = "alpine:3.21"
+template = "alpine"
+
+[runtime]
+sif_file = "uri-demo.sif"
+entry = "exec echo uri"
+"#;
+    let labels = serde_json::json!({
+        "data": {"attributes": {"labels": {
+            "org.appspec.spec.content.base64":
+                base64::engine::general_purpose::STANDARD.encode(spec_text.as_bytes()),
+            "org.appspec.package.name": "uri-demo",
+            "org.appspec.package.version": "1.0.0"
+        }}}
+    });
+    let labels_path = dir.path().join("labels.json");
+    fs::write(&labels_path, serde_json::to_vec(&labels).unwrap()).unwrap();
+    let fake_sif = dir.path().join("fake.sif");
+    fs::write(&fake_sif, b"uri sif bytes").unwrap();
+
+    let ipfs = bin.join("ipfs");
+    fs::write(
+        &ipfs,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$(cat '{}')\"\n",
+            fake_sif.display()
+        ),
+    )
+    .unwrap();
+    let apptainer = bin.join("apptainer");
+    fs::write(
+        &apptainer,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = inspect ]; then cat '{}'; exit 0; fi\nexit 0\n",
+            labels_path.display()
+        ),
+    )
+    .unwrap();
+    for p in [&ipfs, &apptainer] {
+        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut cmd = appspec();
+    cmd.env("PATH", &path)
+        .env("XDG_CACHE_HOME", data.join("cache"))
+        .env("APPSPEC_IPFS", &ipfs)
+        .env("APPSPEC_APPTAINER", &apptainer)
+        .args(["run", "appspec://bafkreitesturi"]);
+    cmd.assert().success();
+}
