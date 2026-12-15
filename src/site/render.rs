@@ -605,6 +605,10 @@ fn base_ctx(
         Value::from(cfg.runtime_source.clone().unwrap_or_default()),
     );
     ctx.insert(
+        "runtime_sources",
+        Value::from(cfg.runtime_sources.join(",")),
+    );
+    ctx.insert(
         "runtime_link_prefix",
         Value::from(format!("{root_prefix}{locale_prefix}")),
     );
@@ -682,9 +686,17 @@ fn build_csp(cfg: &Config) -> String {
         "'none'"
     };
     let connect = if cfg.runtime_enabled {
-        match cfg.runtime_source.as_deref().and_then(origin_of) {
-            Some(origin) => format!("'self' {origin}"),
-            None => "'self'".to_string(),
+        let mut origins: Vec<String> = cfg
+            .runtime_sources
+            .iter()
+            .filter_map(|u| origin_of(u))
+            .collect();
+        origins.sort();
+        origins.dedup();
+        if origins.is_empty() {
+            "'self'".to_string()
+        } else {
+            format!("'self' {}", origins.join(" "))
         }
     } else if cfg.search {
         // site.js fetches data/search.json from the same origin.
@@ -925,11 +937,18 @@ fn copy_icons(
             continue;
         };
         let rel = format!("packages/{}/{}/{}", pkg.name, view.key, original);
-        if let Some(bytes) = source.read_asset(&rel)? {
-            let path = assets::write_icon(out, &pkg.name, original, &bytes)?;
-            if let Some(name) = path.file_name() {
-                icons.insert(pkg.name.clone(), name.to_string_lossy().to_string());
+        match source.read_asset(&rel) {
+            Ok(Some(bytes)) => {
+                let path = assets::write_icon(out, &pkg.name, original, &bytes)?;
+                if let Some(name) = path.file_name() {
+                    icons.insert(pkg.name.clone(), name.to_string_lossy().to_string());
+                }
             }
+            Ok(None) => {}
+            Err(e) => eprintln!(
+                "warning: icon {} for {} unreadable ({e:#}); fallback used",
+                rel, pkg.name
+            ),
         }
     }
 
@@ -983,8 +1002,15 @@ fn copy_shots(model: &CatalogModel, source: &Source, cfg: &Config, out: &Path) -
         }
         for shot in &pkg.screenshots {
             let rel = format!("screenshots/{}", shot.file);
-            if let Some(bytes) = source.read_catalog_file(cfg, &pkg.name, &rel)? {
-                assets::write_shot(out, &pkg.name, &shot.file, &bytes)?;
+            match source.read_catalog_file(cfg, &pkg.name, &rel) {
+                Ok(Some(bytes)) => {
+                    assets::write_shot(out, &pkg.name, &shot.file, &bytes)?;
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!(
+                    "warning: screenshot {} for {} unreadable ({e:#})",
+                    rel, pkg.name
+                ),
             }
         }
     }
@@ -1172,6 +1198,7 @@ mod tests {
             runtime_refresh_secs: 3600,
             runtime_kind: "local".into(),
             runtime_source: None,
+            runtime_sources: Vec::new(),
             service_worker: false,
             runtime_cache: "localStorage".into(),
             icons_thesvg: false,

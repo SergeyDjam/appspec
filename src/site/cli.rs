@@ -58,7 +58,7 @@ pub struct InitArgs {
     #[arg(long, value_name = "INTERVAL", default_value = "60m")]
     pub refresh: String,
 
-    /// HTTP-gateway для IPNS
+    /// HTTP-gateway для IPNS (список через запятую)
     #[arg(long, value_name = "URL")]
     pub ipns_gateway: Option<String>,
 
@@ -93,7 +93,7 @@ pub struct BuildArgs {
     #[arg(long, value_name = "SOURCE", conflicts_with_all = ["root", "from"])]
     pub source: Option<String>,
 
-    /// HTTP-gateway для IPNS (по умолчанию https://ipfs.io)
+    /// HTTP-gateway для IPNS (список через запятую; по умолчанию https://ipfs.io)
     #[arg(long, value_name = "URL")]
     pub ipns_gateway: Option<String>,
 

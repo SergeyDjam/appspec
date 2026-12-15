@@ -3,7 +3,7 @@
 //! Приоритет: CLI → site.toml → defaults. Конфиг не живёт внутри repo root
 //! (аналогия с `repo-server.toml` в appspec).
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +36,7 @@ pub struct Config {
     /// Базовый URL источника для браузера; `None` — локальный режим
     /// (`data/catalog.json`).
     pub runtime_source: Option<String>,
+    pub runtime_sources: Vec<String>,
     pub service_worker: bool,
     pub runtime_cache: String,
 
@@ -59,6 +60,14 @@ pub struct SourceConfig {
     pub kind: String,
     pub ipns: Option<String>,
     pub ipns_gateway: Option<String>,
+}
+
+pub(crate) fn parse_gateways(raw: &str) -> Vec<String> {
+    raw.split(|c: char| c == ',' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .collect()
 }
 
 #[derive(Deserialize, Default)]
@@ -278,7 +287,11 @@ impl Config {
                         "[source].kind = \"ipns\" requires [source].ipns or --source ipns://<name>"
                     );
                 };
-                url = Some(format!("{}/ipns/{}", gateway.trim_end_matches('/'), name));
+                let first = parse_gateways(&gateway)
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| anyhow!("no IPNS gateways configured"))?;
+                url = Some(format!("{first}/ipns/{name}"));
             }
             "http" => {
                 if url.is_none() {
@@ -310,7 +323,18 @@ impl Config {
             .or_else(|| raw.runtime.refresh.clone())
             .unwrap_or_else(|| DEFAULT_REFRESH.to_string());
         let runtime_refresh_secs = parse_interval(&refresh_str)?;
-        let runtime_source = if runtime_enabled { url.clone() } else { None };
+        let runtime_sources: Vec<String> = if !runtime_enabled {
+            Vec::new()
+        } else if kind == "ipns" {
+            let name = ipns.as_deref().unwrap_or("");
+            parse_gateways(&gateway)
+                .into_iter()
+                .map(|base| format!("{base}/ipns/{name}"))
+                .collect()
+        } else {
+            url.clone().into_iter().collect()
+        };
+        let runtime_source = runtime_sources.first().cloned();
 
         let source = SourceConfig {
             root,
@@ -351,6 +375,7 @@ impl Config {
             runtime_refresh_secs,
             runtime_kind: source_kind_for_runtime(&source),
             runtime_source,
+            runtime_sources,
             service_worker: raw.runtime.service_worker.unwrap_or(false),
             runtime_cache: raw
                 .runtime

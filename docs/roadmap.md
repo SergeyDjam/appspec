@@ -31,7 +31,8 @@
   GitHub Pages workflow для `appspec site`.
 - 0.6.40: единая RSS/Atom иконка в шапке сайта; pages CI переиспользует
   готовый x86_64-бинарь appspec из build-матрицы и берёт источник из
-  `APPSPEC_SITE_SOURCE` через `--source`.
+  `APPSPEC_SITE_SOURCE` через `--source`; 429 на необязательных файлах
+  пакета не валит сборку.
 
 ## Осталось из прежнего плана
 

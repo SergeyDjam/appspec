@@ -87,13 +87,20 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
         let mut body = Vec::new();
         let _ = reader.read_to_end(&mut body);
         let text = String::from_utf8_lossy(&body);
+        let hint = if (status == 403 || status == 429) && url.contains(".ipns.inbrowser.link") {
+            "\n  browser-only service-worker gateway: use a raw IPFS gateway URL \
+             (--source https://<gateway>/ipns/<name> or APPSPEC_IPNS_GATEWAY)"
+        } else {
+            ""
+        };
         bail!(
-            "GET {url}: HTTP {status}{}",
+            "GET {url}: HTTP {status}{}{}",
             if text.trim().is_empty() {
                 String::new()
             } else {
                 format!(": {}", text.trim().chars().take(200).collect::<String>())
-            }
+            },
+            hint
         );
     }
 

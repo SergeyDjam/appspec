@@ -9,7 +9,11 @@
   if (!ds.runtimeRefresh) return;
 
   const kind = ds.runtimeKind || "local";
-  const source = ds.runtimeSource || "";
+  const sources = (ds.runtimeSources || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const source = ds.runtimeSource || sources[0] || "";
   const catalogHref = ds.runtimeCatalog || "data/catalog.json";
   const linkPrefix = ds.runtimeLinkPrefix || "";
   const refreshMs = Math.max(60000, parseInt(ds.runtimeRefresh, 10) || 3600000);
@@ -52,6 +56,11 @@
     if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
     return (n / (1024 * 1024)).toFixed(1) + " MiB";
   };
+
+  function bases() {
+    if (kind === "local" || !sources.length) return source ? [source] : [];
+    return sources;
+  }
 
   function endpoint() {
     if (kind === "local" || !source) return catalogHref;
@@ -260,21 +269,24 @@
   }
 
   async function loadIndex(headers) {
-    const dir = endpoint();
-    const candidates =
-      kind === "local" || !source
-        ? [dir]
-        : ds.runtimeIndexRoot
-          ? [source.replace(/\/+$/, "")]
-          : [dir, source.replace(/\/+$/, "")];
+    const list = bases();
+    if (kind === "local" || !list.length) {
+      return request(catalogHref, headers);
+    }
     let last = null;
-    for (const url of candidates) {
-      try {
-        const res = await request(url, headers);
-        if (res.status === 304 || res.ok) return res;
-        last = new Error("HTTP " + res.status);
-      } catch (e) {
-        last = e;
+    for (const base of list) {
+      const root = base.replace(/\/+$/, "");
+      const candidates = ds.runtimeIndexRoot
+        ? [root]
+        : [root + "/index.json", root];
+      for (const url of candidates) {
+        try {
+          const res = await request(url, headers);
+          if (res.status === 304 || res.ok) return res;
+          last = new Error("HTTP " + res.status);
+        } catch (e) {
+          last = e;
+        }
       }
     }
     throw last || new Error("fetch failed");
