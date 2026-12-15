@@ -13,9 +13,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<link rel="alternate">` tags, every page header shows a single localized
   subscription icon (`.feed-link`) pointing to the per-locale RSS feed;
   Atom remains available via `<link rel="alternate">`.
+- **Clear error for browser-only `*.ipns.inbrowser.link`.** A 403/429 from
+  this service-worker gateway now explains that it cannot serve HTTP clients
+  and points to a raw IPNS gateway.
+- **429/5xx on optional package files no longer aborts the storefront.**
+  Per-package `spec.appspec`, `manifest.json`, icons and screenshots are
+  treated as optional: the build continues with a warning and a fallback,
+  while `index.json` remains authoritative and `meta.json` only enriches.
 
 ### Changed
 
+- **IPNS gateway fallback.** `--ipns-gateway` / `APPSPEC_IPNS_GATEWAY`
+  accepts a comma-separated list. The site builder tries gateways in order,
+  falls through on 429/5xx/timeout/404, and reports all gateway errors if
+  none succeeds. The browser runtime also tries all configured sources, and
+  CSP `connect-src` includes every gateway origin.
 - **GitHub Pages CI no longer rebuilds appspec.** The separate
   `pages.yml` workflow was removed; `pages-build` in `ci.yml` reuses the
   x86_64 `appspec` artifact built by the existing `build` matrix job and
@@ -26,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - uses `--source "$SRC"` (path, `http(s)://`, `ipns://`) instead of
     `--root`, so the source comes from `APPSPEC_SITE_SOURCE` rather than the
     fixture fallback;
+  - `APPSPEC_IPNS_GATEWAY` is passed as `--ipns-gateway`; a browser-only
+    `*.ipns.inbrowser.link` source is converted to `ipns://` only when that
+    gateway is configured, otherwise the job fails with an actionable error;
   - `pages` deploys the resulting `_site` via `actions/deploy-pages@v4`.
 
 ## [0.6.39] - 2026-12-14

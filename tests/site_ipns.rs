@@ -120,3 +120,109 @@ fn ipns_gateway_builds_and_wires_runtime() {
             .unwrap();
     assert_eq!(dir_catalog["index_root"], false);
 }
+
+#[test]
+fn ipns_gateway_list_falls_back_after_429() {
+    let stop = Arc::new(AtomicBool::new(false));
+
+    let bad = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bad_port = bad.local_addr().unwrap().port();
+    let bad_flag = stop.clone();
+    let bad_server = std::thread::spawn(move || {
+        for stream in bad.incoming() {
+            if bad_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).is_err() || h.trim().is_empty() {
+                    break;
+                }
+            }
+            stream
+                .write_all(
+                    b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 3\r\nConnection: close\r\n\r\n429",
+                )
+                .unwrap();
+        }
+    });
+
+    let good = TcpListener::bind("127.0.0.1:0").unwrap();
+    let good_port = good.local_addr().unwrap().port();
+    let good_flag = stop.clone();
+    let good_server = std::thread::spawn(move || {
+        let root = fixture_repo();
+        for stream in good.incoming() {
+            if good_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).is_err() || h.trim().is_empty() {
+                    break;
+                }
+            }
+            let raw = line.split_whitespace().nth(1).unwrap_or("/");
+            let rel = raw
+                .strip_prefix("/ipns/k51test/")
+                .unwrap_or_else(|| raw.trim_start_matches('/'));
+            match std::fs::read(root.join(rel)) {
+                Ok(bytes) => {
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bytes.len()
+                    );
+                    stream.write_all(response.as_bytes()).unwrap();
+                    stream.write_all(&bytes).unwrap();
+                }
+                Err(_) => {
+                    stream
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .unwrap();
+                }
+            }
+        }
+    });
+
+    let out = TempDir::new("ipns-gateway-list");
+    let args = BuildArgs {
+        source: Some("ipns://k51test".into()),
+        ipns_gateway: Some(format!(
+            "http://127.0.0.1:{bad_port}, http://127.0.0.1:{good_port}"
+        )),
+        out: Some(out.path.clone()),
+        json: true,
+        ..Default::default()
+    };
+    let code = appspec::site::run(Command::Build(args)).unwrap();
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", bad_port));
+    let _ = std::net::TcpStream::connect(("127.0.0.1", good_port));
+    let _ = bad_server.join();
+    let _ = good_server.join();
+
+    assert_eq!(code, 0);
+    assert!(out.path.join("data/catalog.json").is_file());
+    let index = std::fs::read_to_string(out.path.join("index.html")).unwrap();
+    assert!(index.contains(&format!(
+        "data-runtime-sources=\"http://127.0.0.1:{bad_port}/ipns/k51test,http://127.0.0.1:{good_port}/ipns/k51test\""
+    )));
+    let csp = index
+        .split("connect-src ")
+        .nth(1)
+        .and_then(|s| s.split(';').next())
+        .unwrap_or("");
+    assert!(csp.contains(&format!("http://127.0.0.1:{bad_port}")));
+    assert!(csp.contains(&format!("http://127.0.0.1:{good_port}")));
+}

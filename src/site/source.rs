@@ -4,7 +4,7 @@
 //! `meta.json` добавляет только description/packager/conflicts и fallback
 //! для summary (RS-7).
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use std::path::{Path, PathBuf};
 
 use super::config::Config;
@@ -17,22 +17,43 @@ use super::signature;
 #[derive(Debug, Clone)]
 pub enum Source {
     Local(PathBuf),
-    Http(String),
+    Http(Vec<String>),
 }
 
 impl Source {
     pub fn open(cfg: &Config) -> Result<Self> {
-        if let Some(url) = &cfg.source.url {
-            if url.starts_with("http://")
-                || url.starts_with("https://")
-                || url.starts_with("ipfs://")
-            {
-                if url.starts_with("ipfs://") {
-                    bail!("ipfs:// source requires --index-only and an HTTP gateway; not supported in v1");
+        if cfg.source.kind != "ipns" {
+            if let Some(url) = &cfg.source.url {
+                if url.starts_with("http://")
+                    || url.starts_with("https://")
+                    || url.starts_with("ipfs://")
+                {
+                    if url.starts_with("ipfs://") {
+                        bail!("ipfs:// source requires --index-only and an HTTP gateway; not supported in v1");
+                    }
+                    return Ok(Source::Http(vec![url.clone()]));
                 }
-                return Ok(Source::Http(url.clone()));
+                bail!("unsupported --from value (expected http:// URL): {url}");
             }
-            bail!("unsupported --from value (expected http:// URL): {url}");
+        }
+
+        if cfg.source.kind == "ipns" {
+            let name = cfg
+                .source
+                .ipns
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .ok_or_else(|| anyhow!("ipns source requires an IPNS name"))?;
+            let gateways =
+                super::config::parse_gateways(cfg.source.ipns_gateway.as_deref().unwrap_or(""));
+            if gateways.is_empty() {
+                bail!("no IPNS gateways configured");
+            }
+            let bases = gateways
+                .into_iter()
+                .map(|b| format!("{b}/ipns/{name}"))
+                .collect();
+            return Ok(Source::Http(bases));
         }
 
         let root = match &cfg.source.root {
@@ -69,7 +90,7 @@ impl Source {
     pub fn describe(&self) -> String {
         match self {
             Source::Local(p) => p.display().to_string(),
-            Source::Http(u) => u.clone(),
+            Source::Http(bases) => bases.join(", "),
         }
     }
 
@@ -128,14 +149,25 @@ impl Source {
                     Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
                 }
             }
-            Source::Http(base) => http::get(&http::join(base, rel)),
+            Source::Http(_) => self.read_rel(rel),
         }
     }
 
     fn read_rel(&self, rel: &str) -> Result<Option<Vec<u8>>> {
         match self {
             Source::Local(root) => self.read_under(root, rel),
-            Source::Http(base) => http::get(&http::join(base, rel)),
+            Source::Http(bases) => get_from_bases(bases, rel),
+        }
+    }
+
+    /// Optional per-package file: a 429/5xx must not abort the whole build.
+    fn read_optional(&self, rel: &str, warnings: &mut Vec<String>, kind: &str) -> Option<Vec<u8>> {
+        match self.read_rel(rel) {
+            Ok(v) => v,
+            Err(e) => {
+                warnings.push(format!("{kind}_unreadable: {rel}: {e:#}"));
+                None
+            }
         }
     }
 
@@ -175,8 +207,8 @@ impl Source {
             // IPNS may point directly at the index file (raw CID), not a
             // directory: fall back to the source root for HTTP gateways.
             None => match self {
-                Source::Http(base) => (
-                    http::get(base.trim_end_matches('/'))?
+                Source::Http(bases) => (
+                    get_root_from_bases(bases)?
                         .context("index.json not found in repository source")?,
                     true,
                 ),
@@ -221,21 +253,32 @@ impl Source {
                     .clone()
                     .or_else(|| meta.as_ref().and_then(|m| m.icon_filename.clone()));
                 let icon_bytes = match &icon_filename {
-                    Some(f) => match self.read_rel(&format!("packages/{name}/{key}/{f}"))? {
-                        Some(b) => Some(b.len()),
-                        None => {
-                            warnings.push(format!("icon_missing: {name}/{key}/{f}"));
-                            None
+                    Some(f) => {
+                        let rel = format!("packages/{name}/{key}/{f}");
+                        match self.read_optional(&rel, &mut warnings, "icon") {
+                            Some(b) => Some(b.len()),
+                            None => {
+                                warnings.push(format!("icon_missing: {name}/{key}/{f}"));
+                                None
+                            }
                         }
-                    },
+                    }
                     None => None,
                 };
                 let spec_present = self
-                    .read_rel(&format!("packages/{name}/{key}/spec.appspec"))?
+                    .read_optional(
+                        &format!("packages/{name}/{key}/spec.appspec"),
+                        &mut warnings,
+                        "spec",
+                    )
                     .is_some();
                 let manifest_present = if iv.kind == PackageKind::Bundle {
                     let present = self
-                        .read_rel(&format!("packages/{name}/{key}/manifest.json"))?
+                        .read_optional(
+                            &format!("packages/{name}/{key}/manifest.json"),
+                            &mut warnings,
+                            "manifest",
+                        )
                         .is_some();
                     if !present {
                         warnings.push(format!("manifest_missing: {name}/{key}"));
@@ -435,5 +478,45 @@ fn build_version(
         icon_bytes,
         spec_present: Some(spec_present),
         manifest_present,
+    }
+}
+
+fn get_from_bases(bases: &[String], rel: &str) -> Result<Option<Vec<u8>>> {
+    let mut errors = Vec::new();
+    let mut saw_missing = false;
+    for base in bases {
+        match http::get(&http::join(base, rel)) {
+            Ok(Some(bytes)) => return Ok(Some(bytes)),
+            Ok(None) => saw_missing = true,
+            Err(e) => errors.push(format!("{base}: {e:#}")),
+        }
+    }
+    if saw_missing || errors.is_empty() {
+        Ok(None)
+    } else {
+        bail!(
+            "all gateways failed for {rel}:\n  - {}",
+            errors.join("\n  - ")
+        )
+    }
+}
+
+fn get_root_from_bases(bases: &[String]) -> Result<Option<Vec<u8>>> {
+    let mut errors = Vec::new();
+    let mut saw_missing = false;
+    for base in bases {
+        match http::get(base.trim_end_matches('/')) {
+            Ok(Some(bytes)) => return Ok(Some(bytes)),
+            Ok(None) => saw_missing = true,
+            Err(e) => errors.push(format!("{base}: {e:#}")),
+        }
+    }
+    if saw_missing || errors.is_empty() {
+        Ok(None)
+    } else {
+        bail!(
+            "all gateways failed for repository root:\n  - {}",
+            errors.join("\n  - ")
+        )
     }
 }

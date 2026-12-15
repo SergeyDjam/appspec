@@ -39,8 +39,13 @@ IPNS-значение может указывать как на каталог �
 
 Ограничение сборки: встроенный HTTP-клиент поддерживает `http://` и `https://`
 (rustls + webpki-roots). Публичные IPNS-gateway'и могут отдавать
-service-worker-бутстрап вместо данных — для сборки используйте self-hosted
-gateway (kubo `:8080`) или subdomain-gateway, отдающий JSON.
+service-worker-бутстрап вместо данных. `*.ipns.inbrowser.link` — browser-only
+Service Worker gateway и специально возвращает `403` не-браузерным HTTP-клиентам,
+поэтому его нельзя использовать как `--source` в CI. Для сборки нужен raw
+gateway: `https://<gateway>/ipns/<name>` или
+`ipns://<name> --ipns-gateway <gateway1>,<gateway2>`. При ошибке
+(`429`/`5xx`/timeout/404) сборщик переходит к следующему gateway; если все
+вернули 404 — файл считается отсутствующим.
 
 Повторный `init` не перезаписывает `site.toml` без `--force`; шаблоны,
 ассеты и `catalog/` сохраняются.
@@ -54,6 +59,8 @@ appspec site check --config site/site.toml --out site/public
 
 Рантайм включён по умолчанию; `--no-runtime` даёт чистый SSG без `.js`.
 `--refresh 2h` переопределяет интервал.
+Если задан список IPNS-gateway'ей, браузерный рантайм перебирает их в том
+же порядке при каждом refresh.
 
 ### RSS/Atom
 
@@ -160,6 +167,9 @@ same-origin оболочки (CSS/JS/HTML), JSON-файлы не кэширую�
   same-origin reverse proxy).
 - `ETag` желателен; `index.updated` обязателен.
 - Без per-package meta допустим `--index-only` при сборке.
+- `meta.json`, `spec.appspec`, `manifest.json`, иконки и скриншоты
+  считаются необязательными: `429`/`5xx` по ним даёт warning и fallback,
+  а не падение всей сборки. `index.json` обязателен.
 
 ## 7. `appspec://`
 

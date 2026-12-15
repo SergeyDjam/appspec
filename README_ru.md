@@ -208,7 +208,9 @@ appspec site check --config ./site/site.toml --out ./site/public
 GitHub Pages деплоится job’ами `pages-build`/`pages` в `ci.yml`.
 Переменная окружения `APPSPEC_SITE_SOURCE` (путь, `http(s)://` или
 `ipns://`) задаёт источник; Pages переиспользует x86_64-бинарь `appspec`
-из job’а `build`.
+из job’а `build`. Для `ipns://` задайте `APPSPEC_IPNS_GATEWAY` — список raw gateway через запятую.
+Browser-only `*.ipns.inbrowser.link` не подходит для сборки — он отдаёт 403
+HTTP-клиентам.
 
 См. [`docs/site.md`](docs/site.md) и
 [`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).

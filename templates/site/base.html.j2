@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="{{ root_prefix }}assets/site.css">
   {% block head %}{% endblock %}
 </head>
-<body{% if runtime_enabled %} data-runtime-refresh="{{ runtime_refresh_ms }}" data-runtime-kind="{{ runtime_kind }}" data-runtime-source="{{ runtime_source }}" data-runtime-catalog="{{ root_prefix }}data/catalog.json" data-runtime-link-prefix="{{ runtime_link_prefix }}" data-runtime-updated="{{ index_updated }}"{% if runtime_index_root %} data-runtime-index-root="1"{% endif %}{% if runtime_sw_href %} data-runtime-sw="{{ runtime_sw_href }}"{% endif %}{% endif %}>
+<body{% if runtime_enabled %} data-runtime-refresh="{{ runtime_refresh_ms }}" data-runtime-kind="{{ runtime_kind }}" data-runtime-source="{{ runtime_source }}" data-runtime-sources="{{ runtime_sources }}" data-runtime-catalog="{{ root_prefix }}data/catalog.json" data-runtime-link-prefix="{{ runtime_link_prefix }}" data-runtime-updated="{{ index_updated }}"{% if runtime_index_root %} data-runtime-index-root="1"{% endif %}{% if runtime_sw_href %} data-runtime-sw="{{ runtime_sw_href }}"{% endif %}{% endif %}>
   <a class="skip-link" href="#main">{{ strings['nav.skip'] }}</a>
   <header class="site-header">
     <div class="header-inner">

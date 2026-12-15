@@ -313,3 +313,82 @@ fn missing_root_is_reported() {
     let result = appspec::site::run(Command::Build(build_args(&path, &out.path)));
     assert!(result.is_err());
 }
+
+/// A 429 on per-package spec.appspec must not abort the whole storefront;
+/// index/meta stay authoritative, the spec link is marked unavailable.
+#[test]
+fn http_429_on_spec_is_a_warning_not_a_failure() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let flag = stop.clone();
+    let server = std::thread::spawn(move || {
+        let root = fixture_repo();
+        for stream in listener.incoming() {
+            if flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).is_err() || h.trim().is_empty() {
+                    break;
+                }
+            }
+            let rel = line
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/")
+                .trim_start_matches('/');
+            if rel.ends_with("spec.appspec") {
+                stream
+                    .write_all(
+                        b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 3\r\nConnection: close\r\n\r\n429",
+                    )
+                    .unwrap();
+                continue;
+            }
+            match std::fs::read(root.join(rel)) {
+                Ok(bytes) => {
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bytes.len()
+                    );
+                    stream.write_all(response.as_bytes()).unwrap();
+                    stream.write_all(&bytes).unwrap();
+                }
+                Err(_) => {
+                    stream
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .unwrap();
+                }
+            }
+        }
+    });
+
+    let out = TempDir::new("http-429-spec");
+    let code = build(BuildArgs {
+        from: Some(format!("http://127.0.0.1:{port}")),
+        out: Some(out.path.clone()),
+        json: true,
+        ..Default::default()
+    });
+    stop.store(true, Ordering::Relaxed);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+    server.join().unwrap();
+
+    assert_eq!(code, 0);
+    let v = catalog_json(&out.path);
+    let warnings = v["warnings"].as_array().unwrap();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().unwrap_or("").contains("spec_unreadable")),
+        "expected spec_unreadable warning, got {warnings:?}"
+    );
+}
