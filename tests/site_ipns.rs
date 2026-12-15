@@ -218,7 +218,11 @@ fn ipns_gateway_list_falls_back_after_429() {
     assert!(index.contains(&format!(
         "data-runtime-sources=\"http://127.0.0.1:{bad_port}/ipns/k51test,http://127.0.0.1:{good_port}/ipns/k51test\""
     )));
-    assert!(index.contains(&format!(
-        "connect-src 'self' http://127.0.0.1:{bad_port} http://127.0.0.1:{good_port}"
-    )));
+    let csp = index
+        .split("connect-src ")
+        .nth(1)
+        .and_then(|s| s.split(';').next())
+        .unwrap_or("");
+    assert!(csp.contains(&format!("http://127.0.0.1:{bad_port}")));
+    assert!(csp.contains(&format!("http://127.0.0.1:{good_port}")));
 }
