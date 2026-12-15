@@ -46,6 +46,64 @@ fn connect(host: &str, port: u16, tls: bool) -> Result<Box<dyn ReadWrite>> {
 
 /// `Ok(None)` означает 404: файл в репозитории отсутствует.
 pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
+    let mut current = url.to_string();
+    let mut seen: Vec<String> = Vec::new();
+    for _ in 0..8 {
+        if seen.contains(&current) {
+            bail!("GET {url}: redirect loop at {current}");
+        }
+        seen.push(current.clone());
+        let (status, headers, mut body) = request_once(&current)?;
+
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let loc = headers
+                .iter()
+                .find(|(k, _)| k == "location")
+                .map(|(_, v)| v.as_str())
+                .ok_or_else(|| anyhow::anyhow!("GET {current}: HTTP {status} without Location"))?;
+            current = resolve_redirect(&current, loc)?;
+            continue;
+        }
+
+        if status == 404 {
+            return Ok(None);
+        }
+        if status != 200 {
+            let text = String::from_utf8_lossy(&body);
+            let hint = if (status == 403 || status == 429) && current.contains("inbrowser.link") {
+                "\n  browser-only service-worker gateway: use a raw IPFS gateway URL \
+                 (--source https://<gateway>/ipns/<name> or APPSPEC_IPNS_GATEWAY)"
+            } else {
+                ""
+            };
+            let snippet = body_snippet(&text);
+            bail!(
+                "GET {current}: HTTP {status}{}{}",
+                if snippet.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {snippet}")
+                },
+                hint
+            );
+        }
+
+        if let Some((_, value)) = headers.iter().find(|(k, _)| k == "content-length") {
+            if let Ok(len) = value.parse::<usize>() {
+                if body.len() < len {
+                    bail!("GET {current}: short body ({} < {len})", body.len());
+                }
+                body.truncate(len);
+            }
+        }
+        return Ok(Some(body));
+    }
+    bail!("GET {url}: too many redirects")
+}
+
+type RawResponse = (u16, Vec<(String, String)>, Vec<u8>);
+
+fn request_once(url: &str) -> Result<RawResponse> {
     let (host, port, path, tls) = parse_url(url)?;
     let mut stream = connect(&host, port, tls)?;
 
@@ -80,42 +138,62 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
         }
     }
 
-    if status == 404 {
-        return Ok(None);
-    }
-    if status != 200 {
-        let mut body = Vec::new();
-        let _ = reader.read_to_end(&mut body);
-        let text = String::from_utf8_lossy(&body);
-        let hint = if (status == 403 || status == 429) && url.contains(".ipns.inbrowser.link") {
-            "\n  browser-only service-worker gateway: use a raw IPFS gateway URL \
-             (--source https://<gateway>/ipns/<name> or APPSPEC_IPNS_GATEWAY)"
-        } else {
-            ""
-        };
-        bail!(
-            "GET {url}: HTTP {status}{}{}",
-            if text.trim().is_empty() {
-                String::new()
-            } else {
-                format!(": {}", text.trim().chars().take(200).collect::<String>())
-            },
-            hint
-        );
-    }
-
     let mut body = Vec::new();
     reader.read_to_end(&mut body)?;
+    Ok((status, headers, body))
+}
 
-    if let Some((_, value)) = headers.iter().find(|(k, _)| k == "content-length") {
-        if let Ok(len) = value.parse::<usize>() {
-            if body.len() < len {
-                bail!("GET {url}: short body ({} < {len})", body.len());
-            }
-            body.truncate(len);
-        }
+fn resolve_redirect(base: &str, location: &str) -> Result<String> {
+    let location = location.trim();
+    if location.starts_with("http://") || location.starts_with("https://") {
+        return Ok(location.to_string());
     }
-    Ok(Some(body))
+    let (scheme, rest) = base
+        .split_once("://")
+        .with_context(|| format!("invalid base URL for redirect: {base}"))?;
+    let (authority, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    if let Some(rest) = location.strip_prefix("//") {
+        return Ok(format!("{scheme}://{rest}"));
+    }
+    if location.starts_with('/') {
+        return Ok(format!("{scheme}://{authority}{location}"));
+    }
+    let dir = match path.rfind('/') {
+        Some(i) => &path[..=i],
+        None => "/",
+    };
+    Ok(format!("{scheme}://{authority}{dir}{location}"))
+}
+
+/// Compact error body: prefer `<title>`, otherwise strip tags and whitespace.
+fn body_snippet(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let raw = if let Some(start) = lower.find("<title>") {
+        let from = start + "<title>".len();
+        let rest = &text[from..];
+        let rest_lower = rest.to_ascii_lowercase();
+        let end = rest_lower.find("</title>").unwrap_or(rest.len());
+        rest[..end].to_string()
+    } else if lower.contains("<html") || lower.contains("<!doctype") {
+        let mut out = String::new();
+        let mut in_tag = false;
+        for c in text.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => out.push(c),
+                _ => {}
+            }
+        }
+        out
+    } else {
+        text.to_string()
+    };
+    let compact = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    compact.chars().take(200).collect()
 }
 
 pub fn join(base: &str, rel: &str) -> String {
@@ -199,5 +277,33 @@ mod tests {
             ("example.org".into(), 8443, "/a/b".into(), true)
         );
         assert!(parse_url("ftp://example.org").is_err());
+    }
+
+    #[test]
+    fn resolves_redirects() {
+        let base = "http://ipfs.filebase.io/ipns/k51/index.json";
+        assert_eq!(
+            resolve_redirect(base, "https://ipfs.filebase.io/ipns/k51/index.json").unwrap(),
+            "https://ipfs.filebase.io/ipns/k51/index.json"
+        );
+        assert_eq!(
+            resolve_redirect(base, "//ipfs.filebase.io/ipns/k51/index.json").unwrap(),
+            "http://ipfs.filebase.io/ipns/k51/index.json"
+        );
+        assert_eq!(
+            resolve_redirect(base, "/ipns/k51/index.json").unwrap(),
+            "http://ipfs.filebase.io/ipns/k51/index.json"
+        );
+        assert_eq!(
+            resolve_redirect(base, "other.json").unwrap(),
+            "http://ipfs.filebase.io/ipns/k51/other.json"
+        );
+    }
+
+    #[test]
+    fn summarizes_html_errors() {
+        let html = "<html><head><title>Too Many Requests</title></head><body>429</body></html>";
+        assert_eq!(body_snippet(html), "Too Many Requests");
+        assert_eq!(body_snippet("<html>\n<body>boom</body></html>"), "boom");
     }
 }

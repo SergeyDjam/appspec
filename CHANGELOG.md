@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Clear error for browser-only `*.ipns.inbrowser.link`.** A 403/429 from
   this service-worker gateway now explains that it cannot serve HTTP clients
   and points to a raw IPNS gateway.
+- **HTTP redirects and clean gateway errors.** The site HTTP client follows
+  301/302/303/307/308 redirects (e.g. Filebase `http://` → `https://`),
+  detects redirect loops, and summarizes HTML error pages (`<title>` or
+  stripped text) instead of dumping raw markup.
 - **429/5xx on optional package files no longer aborts the storefront.**
   Per-package `spec.appspec`, `manifest.json`, icons and screenshots are
   treated as optional: the build continues with a warning and a fallback,
