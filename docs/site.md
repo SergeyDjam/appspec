@@ -77,6 +77,20 @@ appspec site check --config site/site.toml --out site/public
 В `<head>` добавляются `rel="alternate"` ссылки на RSS и Atom, а в шапке
 показывается одна иконка подписки (RSS; Atom доступен через `<link>`).
 
+### GitHub Pages
+
+`ci.yml` разделяет проверку и публикацию:
+
+- `pages-check` (pull request) собирает fixture-витрину и запускает
+  `site check`, но не загружает artifact и ничего не деплоит;
+- `pages-build` (push в `main`/`master` или `workflow_dispatch`) деплоит
+  только если `APPSPEC_SITE_SOURCE` задан и не указывает на
+  `tests/fixtures/site/repo`. Если переменная пуста или равна fixture,
+  сборка и `site check` всё равно выполняются для проверки, но
+  `upload-pages-artifact` и job `pages` пропускаются.
+
+Так тестовые данные никогда не попадают на опубликованный сайт.
+
 ## 3. Маршруты
 
 | Маршрут | Содержимое |
@@ -146,7 +160,8 @@ same-origin оболочки (CSS/JS/HTML), JSON-файлы не кэширую�
 
 ### Иконки
 
-Порядок: иконка репозитория `icon.*` → fallback из theSVG (`--thesvg`) →
+Порядок: иконка репозитория `icon.*` → встроенная иконка для известных
+проектов (`assets/package-icons/`) → fallback из theSVG (`--thesvg`) →
 детерминированная монограмма (первая буква, фиксированный цвет) → placeholder
 (только для runtime-шаблона новых карточек). Иконка скачивается один раз за
 сборку и встраивается в `assets/icons/`; `site check` должен получать те же
@@ -165,6 +180,9 @@ same-origin оболочки (CSS/JS/HTML), JSON-файлы не кэширую�
 - не найденные в theSVG пакеты (`ghidra`, `openshot`, `strawberry`,
   `virt-manager`, …) получают монограмму;
 - при использовании theSVG пишется `assets/icons/ATTRIBUTION.txt`.
+- встроенные иконки (`assets/package-icons/`) используются для openshot,
+  yggstack, fluffychat, mages, virt-manager, strawberry и ghidra; источники
+  и лицензии также попадают в `assets/icons/ATTRIBUTION.txt`.
 
 ## 6. Требования к HTTP-источнику
 

@@ -280,6 +280,32 @@ fn missing_icon_gets_generated_monogram() {
 }
 
 #[test]
+fn builtin_icon_is_used_for_known_package_without_repo_icon() {
+    let repo = TempDir::new("builtin-icon-repo");
+    copy_dir(&fixture_repo(), &repo.path);
+    let index_path = repo.join("index.json");
+    let mut index: serde_json::Value = serde_json::from_str(&read(&index_path)).unwrap();
+    let mut pkg = index["packages"]["bar"].clone();
+    for (_, version) in pkg["versions"].as_object_mut().unwrap().iter_mut() {
+        let fields = version.as_object_mut().unwrap();
+        for key in ["icon_filename", "icon_sha256", "icon_mimetype", "icon_size"] {
+            fields.remove(key);
+        }
+    }
+    index["packages"]["ghidra"] = pkg;
+    std::fs::write(&index_path, serde_json::to_vec_pretty(&index).unwrap()).unwrap();
+
+    let out = TempDir::new("builtin-icon-out");
+    assert_eq!(build(&repo.path, &out.path, None), 0);
+    assert!(out.join("assets/icons/ghidra.png").is_file());
+    let html = read(&out.join("p/ghidra/index.html"));
+    assert!(html.contains("assets/icons/ghidra.png"));
+    let attribution = read(&out.join("assets/icons/ATTRIBUTION.txt"));
+    assert!(attribution.contains("ghidra"));
+    assert!(attribution.contains("Apache-2.0"));
+}
+
+#[test]
 fn sitemap_robots_and_json_ld_are_written() {
     let out = TempDir::new("seo");
     assert_eq!(

@@ -208,7 +208,11 @@ appspec site check --config ./site/site.toml --out ./site/public
 GitHub Pages деплоится job’ами `pages-build`/`pages` в `ci.yml`.
 Переменная окружения `APPSPEC_SITE_SOURCE` (путь, `http(s)://` или
 `ipns://`) задаёт источник; Pages переиспользует x86_64-бинарь `appspec`
-из job’а `build`. Для `ipns://` задайте `APPSPEC_IPNS_GATEWAY` — список raw gateway через запятую.
+из job’а `build`. `pages-check` проверяет fixture на pull request без
+деплоя. `pages-build` деплоит только если `APPSPEC_SITE_SOURCE` указывает
+на рабочие данные; при пустом источнике или fixture он выполняет
+build+check, но пропускает upload/deploy. Для `ipns://` задайте
+`APPSPEC_IPNS_GATEWAY` — список raw gateway через запятую.
 Browser-only `*.ipns.inbrowser.link` не подходит для сборки — он отдаёт 403
 HTTP-клиентам.
 

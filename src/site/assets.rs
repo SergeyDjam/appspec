@@ -32,6 +32,11 @@ pub fn write_runtime(out: &Path) -> Result<()> {
     write_atomic(&out.join(RUNTIME_HREF), RUNTIME_JS)
 }
 
+/// Записать общий `assets/icons/ATTRIBUTION.txt` (theSVG + встроенные иконки).
+pub fn write_attribution(out: &Path, text: &str) -> Result<()> {
+    write_atomic(&out.join("assets/icons/ATTRIBUTION.txt"), text.as_bytes())
+}
+
 /// Сгенерированная монограмма для пакета без иконки (детерминированно).
 pub fn write_monogram(out: &Path, package: &str) -> Result<PathBuf> {
     let letter = package

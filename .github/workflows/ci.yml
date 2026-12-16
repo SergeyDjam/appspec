@@ -211,24 +211,19 @@ jobs:
 
   # -------------------------------------------------------------------------
   # GitHub Pages: uses the x86_64 appspec binary built by the `build` job.
+  #
+  # `pages-check` validates the storefront on pull requests against the
+  # fixture repo and never deploys. `pages-build` deploys only when
+  # APPSPEC_SITE_SOURCE points to working data; otherwise it still builds
+  # the fixture for validation but skips the artifact upload and deployment.
   # -------------------------------------------------------------------------
-  pages-build:
-    name: build pages
+  pages-check:
+    name: check pages
     needs: build
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' &&
-       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
@@ -256,17 +251,100 @@ jobs:
           restore-keys: |
             thesvg-
 
+      - name: Build and check fixture storefront
+        run: |
+          set -eu
+          "$APPSPEC_BIN" site build \
+            --source tests/fixtures/site/repo \
+            --out _site \
+            --lang en,ru \
+            --search \
+            --thesvg \
+            --thesvg-cache "$HOME/.cache/appspec-site" \
+            --json
+          "$APPSPEC_BIN" site check \
+            --source tests/fixtures/site/repo \
+            --out _site \
+            --lang en,ru \
+            --search \
+            --thesvg \
+            --thesvg-cache "$HOME/.cache/appspec-site"
+
+  pages-build:
+    name: build pages
+    needs: build
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    outputs:
+      deploy: ${{ steps.source.outputs.deploy }}
+    concurrency:
+      group: pages-build-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: appspec-x86_64
+          path: dist
+
+      - name: Extract appspec binary
+        run: |
+          set -eu
+          tar -xzf dist/appspec-*-linux-x86_64.tar.gz -C dist
+          BIN=$(find dist -maxdepth 2 -type f -path '*/appspec' -perm -u+x | head -1)
+          test -n "$BIN"
+          chmod +x "$BIN"
+          echo "APPSPEC_BIN=$BIN" >> "$GITHUB_ENV"
+          echo "using $BIN"
+          "$BIN" --version
+
+      - name: Resolve Pages source
+        id: source
+        env:
+          SITE_SOURCE: ${{ vars.APPSPEC_SITE_SOURCE }}
+        run: |
+          set -eu
+          SOURCE="${SITE_SOURCE:-}"
+          if [ -z "$SOURCE" ] || [ "$SOURCE" = "tests/fixtures/site/repo" ]; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "value=tests/fixtures/site/repo" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Pages deploy skipped::APPSPEC_SITE_SOURCE is empty or points to test fixtures; the fixture storefront is built for validation only."
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "value=$SOURCE" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache theSVG icons
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/appspec-site
+          key: thesvg-${{ hashFiles('src/site/thesvg.rs', 'Cargo.lock') }}
+          restore-keys: |
+            thesvg-
+
       - name: Configure Pages
         id: pages
+        if: steps.source.outputs.deploy == 'true'
         uses: actions/configure-pages@v5
 
       - name: Generate storefront
         env:
-          SITE_SOURCE: ${{ vars.APPSPEC_SITE_SOURCE }}
+          SITE_SOURCE: ${{ steps.source.outputs.value }}
           SITE_GATEWAY: ${{ vars.APPSPEC_IPNS_GATEWAY }}
+          SITE_DEPLOY: ${{ steps.source.outputs.deploy }}
         run: |
           set -eu
-          SOURCE="${SITE_SOURCE:-tests/fixtures/site/repo}"
+          SOURCE="${SITE_SOURCE}"
           GATEWAY="${SITE_GATEWAY:-}"
 
           # inbrowser.link is a browser-only Service Worker gateway and
@@ -296,6 +374,7 @@ jobs:
             BASE="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
           fi
           echo "site source:  $SOURCE"
+          echo "site deploy:  ${SITE_DEPLOY}"
           if [ -n "$GATEWAY" ]; then echo "site gateway: $GATEWAY"; fi
           echo "site base:    $BASE"
           "$APPSPEC_BIN" site build \
@@ -319,12 +398,14 @@ jobs:
             --base-url "$BASE"
 
       - uses: actions/upload-pages-artifact@v3
+        if: steps.source.outputs.deploy == 'true'
         with:
           path: _site
 
   pages:
     name: deploy pages
     needs: pages-build
+    if: needs.pages-build.outputs.deploy == 'true'
     runs-on: ubuntu-22.04
     permissions:
       pages: write
@@ -332,6 +413,9 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4

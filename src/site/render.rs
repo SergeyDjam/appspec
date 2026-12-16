@@ -961,9 +961,24 @@ fn copy_icons(
         }
     }
 
+    let mut builtin_used: Vec<&'static super::builtin_icons::BuiltinIcon> = Vec::new();
+    for pkg in &model.packages {
+        if icons.contains_key(&pkg.name) {
+            continue;
+        }
+        let Some(icon) = super::builtin_icons::find(&pkg.name) else {
+            continue;
+        };
+        let path = assets::write_icon(out, &pkg.name, icon.filename, icon.bytes)?;
+        if let Some(name) = path.file_name() {
+            icons.insert(pkg.name.clone(), name.to_string_lossy().to_string());
+            builtin_used.push(icon);
+        }
+    }
+
+    let mut used_thesvg = false;
     if cfg.icons_thesvg {
         if let Some(resolver) = super::thesvg::load_resolver(cfg) {
-            let mut used = false;
             for pkg in &model.packages {
                 if icons.contains_key(&pkg.name) {
                     continue;
@@ -973,7 +988,7 @@ fn copy_icons(
                         let path = assets::write_icon(out, &pkg.name, "icon.svg", &bytes)?;
                         if let Some(name) = path.file_name() {
                             icons.insert(pkg.name.clone(), name.to_string_lossy().to_string());
-                            used = true;
+                            used_thesvg = true;
                         }
                     }
                     Ok(None) => {}
@@ -985,10 +1000,16 @@ fn copy_icons(
                     }
                 }
             }
-            if used {
-                super::thesvg::write_attribution(cfg, out)?;
-            }
         }
+    }
+
+    let mut attribution = String::new();
+    if used_thesvg {
+        attribution.push_str(&super::thesvg::attribution_text(cfg));
+    }
+    attribution.push_str(&super::builtin_icons::attribution(&builtin_used));
+    if !attribution.is_empty() {
+        assets::write_attribution(out, &attribution)?;
     }
 
     // Last resort: deterministic monogram instead of an empty placeholder.
