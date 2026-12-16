@@ -252,18 +252,18 @@ impl Source {
                     .icon_filename
                     .clone()
                     .or_else(|| meta.as_ref().and_then(|m| m.icon_filename.clone()));
-                let icon_bytes = match &icon_filename {
+                let (icon_bytes, icon_data) = match &icon_filename {
                     Some(f) => {
                         let rel = format!("packages/{name}/{key}/{f}");
                         match self.read_optional(&rel, &mut warnings, "icon") {
-                            Some(b) => Some(b.len()),
+                            Some(b) => (Some(b.len()), Some(b)),
                             None => {
                                 warnings.push(format!("icon_missing: {name}/{key}/{f}"));
-                                None
+                                (None, None)
                             }
                         }
                     }
-                    None => None,
+                    None => (None, None),
                 };
                 let spec_present = self
                     .read_optional(
@@ -295,6 +295,7 @@ impl Source {
                     meta.as_ref(),
                     icon_filename,
                     icon_bytes,
+                    icon_data,
                     spec_present,
                     manifest_present,
                     pkg,
@@ -418,6 +419,7 @@ fn build_version(
     meta: Option<&MetaV1>,
     icon_filename: Option<String>,
     icon_bytes: Option<usize>,
+    icon_data: Option<Vec<u8>>,
     spec_present: bool,
     manifest_present: Option<bool>,
     pkg: &super::model::IndexPackage,
@@ -476,6 +478,7 @@ fn build_version(
         url: m.and_then(|x| x.url.clone()).or_else(|| pkg.url.clone()),
         meta_missing: m.is_none(),
         icon_bytes,
+        icon_data,
         spec_present: Some(spec_present),
         manifest_present,
     }

@@ -229,6 +229,12 @@ pub struct VersionView {
     pub url: Option<String>,
     pub meta_missing: bool,
     pub icon_bytes: Option<usize>,
+    /// Raw icon bytes fetched while collecting the catalog.
+    ///
+    /// Kept out of `data/catalog.json`; the renderer reuses them so an icon is
+    /// fetched only once per build (important for gateways with rate limits).
+    #[serde(skip)]
+    pub icon_data: Option<Vec<u8>>,
     pub spec_present: Option<bool>,
     pub manifest_present: Option<bool>,
 }

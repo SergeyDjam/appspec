@@ -248,6 +248,14 @@ jobs:
           echo "using $BIN"
           "$BIN" --version
 
+      - name: Cache theSVG icons
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/appspec-site
+          key: thesvg-${{ hashFiles('src/site/thesvg.rs', 'Cargo.lock') }}
+          restore-keys: |
+            thesvg-
+
       - name: Configure Pages
         id: pages
         uses: actions/configure-pages@v5
@@ -296,6 +304,8 @@ jobs:
             --out _site \
             --lang en,ru \
             --search \
+            --thesvg \
+            --thesvg-cache "$HOME/.cache/appspec-site" \
             --base-url "$BASE" \
             --json
           "$APPSPEC_BIN" site check \
@@ -304,6 +314,8 @@ jobs:
             --out _site \
             --lang en,ru \
             --search \
+            --thesvg \
+            --thesvg-cache "$HOME/.cache/appspec-site" \
             --base-url "$BASE"
 
       - uses: actions/upload-pages-artifact@v3
