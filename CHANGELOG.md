@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Per-package `spec.appspec`, `manifest.json`, icons and screenshots are
   treated as optional: the build continues with a warning and a fallback,
   while `index.json` remains authoritative and `meta.json` only enriches.
+- **Storefront icons are back on GitHub Pages.** `pages-build` passes
+  `--thesvg` to both `site build` and `site check`, so packages without a
+  repository icon get their brand SVG instead of a monogram. The theSVG
+  cache is persisted with `actions/cache`, and `site check` uses the same
+  icon flags to avoid false drift.
+- **Icons are fetched once per build.** `collect` keeps the downloaded bytes
+  (not serialized into `data/catalog.json`) and the renderer reuses them,
+  falling back to the newest version that still has an icon. This avoids a
+  second request per package on rate-limited IPFS gateways.
 
 ### Changed
 

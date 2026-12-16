@@ -930,25 +930,34 @@ fn copy_icons(
 ) -> Result<BTreeMap<String, String>> {
     let mut icons = BTreeMap::new();
     for pkg in &model.packages {
-        let Some(view) = pkg.versions.last() else {
-            continue;
-        };
-        let Some(original) = &view.icon_filename else {
-            continue;
-        };
-        let rel = format!("packages/{}/{}/{}", pkg.name, view.key, original);
-        match source.read_asset(&rel) {
-            Ok(Some(bytes)) => {
-                let path = assets::write_icon(out, &pkg.name, original, &bytes)?;
-                if let Some(name) = path.file_name() {
-                    icons.insert(pkg.name.clone(), name.to_string_lossy().to_string());
-                }
+        // Prefer the newest version that actually has an icon: a release may
+        // drop its icon while an older one is still perfectly usable.
+        for view in pkg.versions.iter().rev() {
+            let Some(original) = &view.icon_filename else {
+                continue;
+            };
+            let rel = format!("packages/{}/{}/{}", pkg.name, view.key, original);
+            let bytes = match view.icon_data.clone() {
+                Some(bytes) => Some(bytes),
+                None => match source.read_asset(&rel) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!(
+                            "warning: icon {} for {} unreadable ({e:#}); fallback used",
+                            rel, pkg.name
+                        );
+                        None
+                    }
+                },
+            };
+            let Some(bytes) = bytes else {
+                continue;
+            };
+            let path = assets::write_icon(out, &pkg.name, original, &bytes)?;
+            if let Some(name) = path.file_name() {
+                icons.insert(pkg.name.clone(), name.to_string_lossy().to_string());
             }
-            Ok(None) => {}
-            Err(e) => eprintln!(
-                "warning: icon {} for {} unreadable ({e:#}); fallback used",
-                rel, pkg.name
-            ),
+            break;
         }
     }
 
