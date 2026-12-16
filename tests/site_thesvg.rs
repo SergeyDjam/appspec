@@ -20,6 +20,7 @@ fn repo_with_two_packages() -> TempDir {
         "generator": "test",
         "packages": {
             "vscodium": {"versions": {"1.0-1": {"version":"1.0","release":"1","epoch":0,"arch":"amd64","kind":"sif","built_at":"2026-01-01T00:00:00Z","sif_size":1,"sif_sha256":"00","spec_sha256":"00"}}},
+            "ghidra": {"versions": {"1.0-1": {"version":"1.0","release":"1","epoch":0,"arch":"amd64","kind":"sif","built_at":"2026-01-01T00:00:00Z","sif_size":1,"sif_sha256":"00","spec_sha256":"00"}}},
             "unknown-tool": {"versions": {"1.0-1": {"version":"1.0","release":"1","epoch":0,"arch":"amd64","kind":"sif","built_at":"2026-01-01T00:00:00Z","sif_size":1,"sif_sha256":"00","spec_sha256":"00"}}}
         }
     });
@@ -102,9 +103,14 @@ fn thesvg_icons_are_fetched_cached_and_attributed() {
     assert_eq!(build(&repo, &out, &base, &cache), 0);
 
     assert!(out.join("assets/icons/vscodium.svg").is_file());
+    assert!(out.join("assets/icons/ghidra.png").is_file());
     assert!(out.join("assets/icons/ATTRIBUTION.txt").is_file());
+    let attribution = std::fs::read_to_string(out.join("assets/icons/ATTRIBUTION.txt")).unwrap();
+    assert!(attribution.contains("theSVG"));
+    assert!(attribution.contains("ghidra"));
     let index = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(index.contains("assets/icons/vscodium.svg"));
+    assert!(index.contains("assets/icons/ghidra.png"));
     // Unknown packages get a deterministic monogram, not the shared placeholder.
     assert!(out.join("assets/icons/unknown-tool.svg").is_file());
     assert!(index.contains("assets/icons/unknown-tool.svg"));

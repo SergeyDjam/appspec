@@ -5,6 +5,7 @@
 //! презентации, HTML-страницы, `data/catalog.json`.
 
 pub mod assets;
+pub mod builtin_icons;
 pub mod catalog;
 pub mod cli;
 pub mod config;

@@ -33,6 +33,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (not serialized into `data/catalog.json`) and the renderer reuses them,
   falling back to the newest version that still has an icon. This avoids a
   second request per package on rate-limited IPFS gateways.
+- **Built-in icons for projects missing from theSVG.** The storefront now
+  embeds icons for `openshot`, `virt-manager`, `ghidra`, `fluffychat`,
+  `mages`, `strawberry` and `yggstack` (`assets/package-icons/`), with
+  source/license attribution in `assets/icons/ATTRIBUTION.txt`. Resolution
+  order is repository icon → built-in icon → theSVG → monogram.
+- **Pages never deploys test data.** `pages-build` only uploads/deploys when
+  `APPSPEC_SITE_SOURCE` points to working data; with an empty or fixture
+  source it still runs build+check but skips `upload-pages-artifact` and the
+  `pages` job. A new `pages-check` job validates the fixture on pull
+  requests without deploying. `pages-build` uses a per-ref concurrency group
+  with `cancel-in-progress: true`, so a newer push cancels an older build
+  before it can publish.
 
 ### Changed
 

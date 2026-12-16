@@ -210,6 +210,9 @@ site’s “Start” button.
 GitHub Pages is deployed by the `pages-build`/`pages` jobs in `ci.yml`.
 Set the environment variable `APPSPEC_SITE_SOURCE` (path, `http(s)://` or
 `ipns://`); Pages reuses the x86_64 `appspec` artifact from the `build` job.
+`pages-check` validates the fixture on pull requests without deploying.
+`pages-build` only deploys when `APPSPEC_SITE_SOURCE` points to working data;
+with an empty/fixture source it runs build+check but skips the upload/deploy.
 For `ipns://` also set `APPSPEC_IPNS_GATEWAY` to a comma-separated list of raw gateways. Browser-only
 `*.ipns.inbrowser.link` cannot be used for builds (it returns 403 to HTTP
 clients).

@@ -1,0 +1,34 @@
+Package icons bundled with appspec
+=================================
+
+These files are used as a last-resort fallback for the static storefront when
+the repository has no icon and theSVG has no matching entry. Brand logos
+remain the property of their respective projects.
+
+- openshot.svg
+  Source: https://github.com/OpenShot/openshot-qt/blob/develop/images/openshot.svg
+  License: GPL-3.0-or-later
+
+- virt-manager.png
+  Source: https://github.com/virt-manager/virt-manager/blob/main/data/icons/256x256/apps/virt-manager.png
+  License: GPL-2.0-or-later
+
+- ghidra.png
+  Source: https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Framework/Gui/src/main/resources/images/GhidraIcon256.png
+  License: Apache-2.0
+
+- fluffychat.svg
+  Source: https://github.com/krille-chan/fluffychat/blob/main/assets/logo/vector/logo_standalone.svg
+  License: AGPL-3.0-or-later
+
+- mages.svg
+  Source: https://github.com/mlm-games/Mages/blob/main/fastlane/metadata/android/en-US/images/icon.svg
+  License: GPL-3.0-or-later
+
+- strawberry.png
+  Source: https://github.com/strawberrymusicplayer/strawberry/blob/master/data/icons/128x128/strawberry.png
+  License: GPL-3.0-or-later
+
+- yggstack.svg
+  Source: https://github.com/yggdrasil-network/yggdrasil-go/blob/develop/contrib/logo/ygg-neilalexander.svg
+  License: GPL-3.0-or-later

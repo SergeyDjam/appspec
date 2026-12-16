@@ -29,10 +29,12 @@
 - 0.6.38: maintenance release.
 - 0.6.39: схема `appspec://CID` (run + scheme install), RSS/Atom ленты,
   GitHub Pages workflow для `appspec site`.
-- 0.6.40: единая RSS/Atom иконка в шапке сайта; pages CI переиспользует
-  готовый x86_64-бинарь appspec из build-матрицы и берёт источник из
-  `APPSPEC_SITE_SOURCE` через `--source`; 429 на необязательных файлах
-  пакета не валит сборку.
+- 0.6.40: единая RSS/Atom иконка в шапке сайта; встроенные иконки для
+  openshot/yggstack/fluffychat/mages/virt-manager/strawberry/ghidra; pages CI
+  переиспользует готовый x86_64-бинарь appspec из build-матрицы, берёт
+  источник из `APPSPEC_SITE_SOURCE` через `--source` и не деплоит fixture
+  (только `pages-check` на PR); 429 на необязательных файлах пакета не
+  валит сборку.
 
 ## Осталось из прежнего плана
 

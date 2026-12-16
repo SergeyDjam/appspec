@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::config::Config;
 use super::http;
@@ -239,14 +239,13 @@ pub fn valid_svg(bytes: &[u8]) -> bool {
     lower.contains("<svg") && lower.contains("</svg>") && !lower.contains("<script")
 }
 
-pub fn write_attribution(cfg: &Config, out: &Path) -> Result<()> {
-    let text = format!(
+pub fn attribution_text(cfg: &Config) -> String {
+    format!(
         "Some icons are provided by theSVG (https://thesvg.org).\n\
          Source: https://github.com/glincker/thesvg (ref: {}).\n\
          Code is MIT-licensed; brand logos remain the property of their owners.\n",
         cfg.thesvg_ref
-    );
-    write_atomic(&out.join("assets/icons/ATTRIBUTION.txt"), text.as_bytes())
+    )
 }
 
 #[cfg(test)]
