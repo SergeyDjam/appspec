@@ -1,85 +1,23 @@
-name: pages
+# Legacy Pages workflow placeholder.
+#
+# This file intentionally does not build or deploy anything. It exists so a
+# stale `.github/workflows/pages.yml` on a remote is replaced when the current
+# tree is synced. GitHub Pages is handled only by `ci.yml`
+# (`pages-check`, `pages-build`, `pages`).
+name: pages (legacy, disabled)
 
 on:
-  push:
-    branches: [main, master]
-    paths:
-      - "src/site/**"
-      - "assets/**"
-      - "templates/site/**"
-      - "i18n/**"
-      - "docs/site.md"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
-  build:
-    name: build site
+  disabled:
+    name: legacy pages disabled
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: pages
-
-      - name: Configure Pages
-        id: pages
-        uses: actions/configure-pages@v5
-
-      - name: Build appspec
-        run: cargo build --release --locked -p appspec
-
-      - name: Generate storefront
-        env:
-          SITE_SOURCE: ${{ vars.APPSPEC_SITE_SOURCE }}
+      - name: Explain
         run: |
-          set -eu
-          SRC="${SITE_SOURCE:-tests/fixtures/site/repo}"
-          BASE="${{ steps.pages.outputs.base_url }}"
-          if [ -z "$BASE" ]; then
-            BASE="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
-          fi
-          echo "site source: $SRC"
-          echo "site base:   $BASE"
-          ./target/release/appspec site build \
-            --root "$SRC" \
-            --out _site \
-            --lang en,ru \
-            --search \
-            --base-url "$BASE" \
-            --json
-          ./target/release/appspec site check \
-            --root "$SRC" \
-            --out _site \
-            --lang en,ru \
-            --search \
-            --base-url "$BASE"
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-  deploy:
-    name: deploy pages
-    needs: build
-    runs-on: ubuntu-22.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          echo "This legacy Pages workflow is disabled."
+          echo "Use .github/workflows/ci.yml (pages-check/pages-build/pages) instead."

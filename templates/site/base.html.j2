@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="{{ root_prefix }}assets/site.css">
   {% block head %}{% endblock %}
 </head>
-<body{% if runtime_enabled %} data-runtime-refresh="{{ runtime_refresh_ms }}" data-runtime-kind="{{ runtime_kind }}" data-runtime-source="{{ runtime_source }}" data-runtime-sources="{{ runtime_sources }}" data-runtime-catalog="{{ root_prefix }}data/catalog.json" data-runtime-link-prefix="{{ runtime_link_prefix }}" data-runtime-updated="{{ index_updated }}"{% if runtime_index_root %} data-runtime-index-root="1"{% endif %}{% if runtime_sw_href %} data-runtime-sw="{{ runtime_sw_href }}"{% endif %}{% endif %}>
+<body{% if runtime_enabled %} data-runtime-refresh="{{ runtime_refresh_ms }}" data-runtime-kind="{{ runtime_kind }}" data-runtime-source="{{ runtime_source }}" data-runtime-sources="{{ runtime_sources }}" data-runtime-catalog="{{ root_prefix }}data/catalog.json" data-runtime-link-prefix="{{ runtime_link_prefix }}" data-runtime-placeholder="{{ root_prefix }}assets/placeholder.svg" data-runtime-updated="{{ index_updated }}"{% if runtime_index_root %} data-runtime-index-root="1"{% endif %}{% if runtime_sw_href %} data-runtime-sw="{{ runtime_sw_href }}"{% endif %}{% endif %}>
   <a class="skip-link" href="#main">{{ strings['nav.skip'] }}</a>
   <header class="site-header">
     <div class="header-inner">
@@ -52,6 +52,28 @@
   <main id="main" class="site-main">
     {% block content %}{% endblock %}
   </main>
+  {% if runtime_enabled %}
+  <template id="card-template">
+    <article class="card" data-package="">
+      <div class="card-head">
+        <img class="card-icon" src="{{ root_prefix }}assets/placeholder.svg" alt="" width="44" height="44" loading="lazy">
+        <a class="card-title" data-field="title" href=""></a>
+      </div>
+      <p class="card-summary" data-field="summary"></p>
+      <div class="badges">
+        <span class="badge" data-field="version"></span>
+        <span class="badge" data-field="arch"></span>
+        <span class="badge" data-field="license" hidden></span>
+        <span class="badge"><span data-field="versions">0</span> {{ strings['card.versions'] }}</span>
+        <span class="badge"><span data-field="releases">0</span> {{ strings['card.releases'] }}</span>
+      </div>
+      <div class="card-actions">
+        <a class="btn-small" data-field="source" rel="noopener" hidden>{{ strings['action.source_link'] }}</a>
+        <a class="btn-small primary" data-field="start" hidden>{{ strings['action.start'] }}</a>
+      </div>
+    </article>
+  </template>
+  {% endif %}
   <footer class="site-footer">
     {% if runtime_enabled %}
     <div class="runtime-bar">

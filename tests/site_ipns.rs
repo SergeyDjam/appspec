@@ -107,6 +107,10 @@ fn ipns_gateway_builds_and_wires_runtime() {
         index.contains(&format!("connect-src 'self' {gateway}")),
         "CSP connect-src must allow self and the gateway origin"
     );
+    assert!(
+        index.contains(&format!("img-src 'self' {gateway}")),
+        "CSP img-src must allow runtime icons from the gateway"
+    );
     assert!(index.contains("appspec://bafkrei-foo-110"));
 
     assert_eq!(code2, 0, "file-target IPNS must build via the root URL");

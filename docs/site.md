@@ -85,9 +85,17 @@ appspec site check --config site/site.toml --out site/public
   `site check`, но не загружает artifact и ничего не деплоит;
 - `pages-build` (push в `main`/`master` или `workflow_dispatch`) деплоит
   только если `APPSPEC_SITE_SOURCE` задан и не указывает на
-  `tests/fixtures/site/repo`. Если переменная пуста или равна fixture,
+  `tests/fixtures/...`. Если переменная пуста или равна fixture,
   сборка и `site check` всё равно выполняются для проверки, но
-  `upload-pages-artifact` и job `pages` пропускаются.
+  `upload-pages-artifact` и job `pages` пропускаются. Перед upload
+  дополнительно проверяется `data/catalog.json`: fixture-каталог
+  (`fixture/appspec-repo`) не публикуется.
+- старый `.github/workflows/pages.yml` заменён отключённой заглушкой:
+  если на remote остался прошлый workflow, синхронизация дерева перезапишет
+  его, и он больше не сможет задеплоить тестовые данные.
+- для ручной проверки/публикации у `workflow_dispatch` есть inputs
+  `site_source` и `ipns_gateway`; они перекрывают
+  `APPSPEC_SITE_SOURCE`/`APPSPEC_IPNS_GATEWAY`.
 
 Так тестовые данные никогда не попадают на опубликованный сайт.
 
@@ -141,8 +149,14 @@ cache = "localStorage"
   пауза на скрытой вкладке, backoff при ошибках, кнопка «Обновить».
 - При недоступности источника: баннер + последняя успешная модель из
   `localStorage` + SSG-база.
-- CSP: `script-src 'self'`, `connect-src` ограничен origin источника;
-  с `--no-runtime` (и без поиска) — `script-src 'none'`.
+- Новые пакеты появляются без перезагрузки в блоках «Новые»/«Обновлённые»
+  на главной, на страницах `/new/`, `/updated/` и в `/search/`; карточка
+  получает иконку из gateway. Пока пакет не попал в SSG-сборку, ссылка
+  заголовка ведёт на `/search/?q=<name>` вместо несуществующей `/p/<name>/`.
+  Пагинированный `/page/<n>/` сохраняет статический порядок
+  featured/rank и обновляется следующей сборкой.
+- CSP: `script-src 'self'`, `connect-src`/`img-src` ограничены origin
+  источника; с `--no-runtime` (и без поиска) — `script-src 'none'`.
 
 ### Поиск (`--search`)
 

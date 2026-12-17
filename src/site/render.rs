@@ -293,7 +293,7 @@ pub fn render(cfg: &Config, model: &CatalogModel, source: &Source, out: &Path) -
             pages += 1;
         }
 
-        let new_heading = format!("{} ({new_count})", strings["section.new"]);
+        let new_heading = strings["section.new"].clone();
         render_list_page(
             &env,
             cfg,
@@ -310,7 +310,7 @@ pub fn render(cfg: &Config, model: &CatalogModel, source: &Source, out: &Path) -
         )?;
         pages += 1;
 
-        let updated_heading = format!("{} ({updated_count})", strings["section.newest"]);
+        let updated_heading = strings["section.newest"].clone();
         render_list_page(
             &env,
             cfg,
@@ -470,10 +470,31 @@ fn render_list_page(
         .filter_map(|pkg| all_cards.get(&pkg.name).cloned())
         .collect();
     ctx.insert("heading", Value::from(heading.to_string()));
+    let (heading_count, heading_count_key) = if route == "new/" {
+        (Some(list.len()), "new")
+    } else if route == "updated/" {
+        (Some(list.len()), "updated")
+    } else {
+        (None, "")
+    };
+    ctx.insert("heading_count", Value::from(heading_count));
+    ctx.insert("heading_count_key", Value::from(heading_count_key));
     ctx.insert("cards", Value::from_serialize(&list_cards));
     ctx.insert("pagination", Value::from_serialize(&pagination));
     ctx.insert("page_size", Value::from(cfg.page_size));
     ctx.insert("search_page", Value::from(route == "search/"));
+    let runtime_grid = if !cfg.runtime_enabled {
+        ""
+    } else if route == "search/" {
+        "all"
+    } else if route == "new/" {
+        "new"
+    } else if route == "updated/" {
+        "updated"
+    } else {
+        ""
+    };
+    ctx.insert("runtime_grid", Value::from(runtime_grid));
     let path = out
         .join(locale_prefix)
         .join(route.trim_end_matches('/'))
@@ -685,14 +706,17 @@ fn build_csp(cfg: &Config) -> String {
     } else {
         "'none'"
     };
-    let connect = if cfg.runtime_enabled {
-        let mut origins: Vec<String> = cfg
-            .runtime_sources
+    let mut origins: Vec<String> = if cfg.runtime_enabled {
+        cfg.runtime_sources
             .iter()
             .filter_map(|u| origin_of(u))
-            .collect();
-        origins.sort();
-        origins.dedup();
+            .collect()
+    } else {
+        Vec::new()
+    };
+    origins.sort();
+    origins.dedup();
+    let connect = if cfg.runtime_enabled {
         if origins.is_empty() {
             "'self'".to_string()
         } else {
@@ -704,8 +728,13 @@ fn build_csp(cfg: &Config) -> String {
     } else {
         "'none'".to_string()
     };
+    let img = if origins.is_empty() {
+        "'self'".to_string()
+    } else {
+        format!("'self' {}", origins.join(" "))
+    };
     format!(
-        "default-src 'self'; img-src 'self'; style-src 'self'; script-src {script}; connect-src {connect}; object-src 'none'; base-uri 'none'"
+        "default-src 'self'; img-src {img}; style-src 'self'; script-src {script}; connect-src {connect}; object-src 'none'; base-uri 'none'"
     )
 }
 

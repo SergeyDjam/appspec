@@ -211,7 +211,9 @@ GitHub Pages деплоится job’ами `pages-build`/`pages` в `ci.yml`.
 из job’а `build`. `pages-check` проверяет fixture на pull request без
 деплоя. `pages-build` деплоит только если `APPSPEC_SITE_SOURCE` указывает
 на рабочие данные; при пустом источнике или fixture он выполняет
-build+check, но пропускает upload/deploy. Для `ipns://` задайте
+build+check, но пропускает upload/deploy и не публикует каталог с
+fixture-данными. Устаревший `.github/workflows/pages.yml` заменён
+отключённой заглушкой — старую копию на remote нужно удалить. Для `ipns://` задайте
 `APPSPEC_IPNS_GATEWAY` — список raw gateway через запятую.
 Browser-only `*.ipns.inbrowser.link` не подходит для сборки — он отдаёт 403
 HTTP-клиентам.

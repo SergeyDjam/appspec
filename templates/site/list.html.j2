@@ -6,9 +6,9 @@
   <span aria-hidden="true">/</span>
   <span>{{ heading }}</span>
 </nav>
-<h1 class="page-title">{{ heading }}{% if search_page %} <span id="search-count" class="search-count" aria-live="polite"></span>{% endif %}</h1>
+<h1 class="page-title">{{ heading }}{% if heading_count is not none %} (<span data-count="{{ heading_count_key }}">{{ heading_count }}</span>){% endif %}{% if search_page %} <span id="search-count" class="search-count" aria-live="polite"></span>{% endif %}</h1>
 {% if cards %}
-<div class="grid"{% if search_page %} id="all-packages"{% endif %}>
+<div class="grid"{% if search_page %} id="all-packages"{% endif %}{% if runtime_grid %} data-runtime-grid="{{ runtime_grid }}"{% endif %}{% if runtime_grid and pagination %} data-runtime-page="{{ pagination.page }}" data-runtime-page-size="{{ page_size }}"{% endif %}>
   {% for p in cards %}{{ ui.card(p) }}{% endfor %}
 </div>
 {% if search_page %}<p id="search-empty" class="empty" hidden>{{ strings['search.empty'] }}</p>{% endif %}
