@@ -7,6 +7,15 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      site_source:
+        description: "Storefront source (path, http(s):// or ipns://); overrides APPSPEC_SITE_SOURCE"
+        required: false
+        type: string
+      ipns_gateway:
+        description: "Comma-separated IPNS gateways; overrides APPSPEC_IPNS_GATEWAY"
+        required: false
+        type: string
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -292,6 +301,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check legacy Pages workflow
+        run: |
+          set -eu
+          LEGACY=$(grep -rl 'deploy-pages' .github/workflows 2>/dev/null | grep -v '^\.github/workflows/ci.yml$' || true)
+          if [ -n "$LEGACY" ]; then
+            echo "::error title=Legacy pages workflow::these workflow files still deploy Pages: $LEGACY. Delete them or replace them with the disabled placeholder from this tree."
+            exit 1
+          fi
+
       - uses: actions/download-artifact@v4
         with:
           name: appspec-x86_64
@@ -311,18 +329,22 @@ jobs:
       - name: Resolve Pages source
         id: source
         env:
-          SITE_SOURCE: ${{ vars.APPSPEC_SITE_SOURCE }}
+          SITE_SOURCE: ${{ inputs.site_source || vars.APPSPEC_SITE_SOURCE || secrets.APPSPEC_SITE_SOURCE }}
         run: |
           set -eu
-          SOURCE="${SITE_SOURCE:-}"
-          if [ -z "$SOURCE" ] || [ "$SOURCE" = "tests/fixtures/site/repo" ]; then
-            echo "deploy=false" >> "$GITHUB_OUTPUT"
-            echo "value=tests/fixtures/site/repo" >> "$GITHUB_OUTPUT"
-            echo "::warning title=Pages deploy skipped::APPSPEC_SITE_SOURCE is empty or points to test fixtures; the fixture storefront is built for validation only."
-          else
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-            echo "value=$SOURCE" >> "$GITHUB_OUTPUT"
-          fi
+          # Trim accidental whitespace from a UI-entered variable.
+          SOURCE="$(printf '%s' "${SITE_SOURCE:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          case "$SOURCE" in
+            ""|tests/fixtures/site/repo|tests/fixtures/site/repo/|./tests/fixtures/site/repo|./tests/fixtures/site/repo/|tests/fixtures/*|./tests/fixtures/*|*/tests/fixtures/*)
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+              echo "value=tests/fixtures/site/repo" >> "$GITHUB_OUTPUT"
+              echo "::warning title=Pages deploy skipped::APPSPEC_SITE_SOURCE is empty or points to test fixtures; the fixture storefront is built for validation only."
+              ;;
+            *)
+              echo "deploy=true" >> "$GITHUB_OUTPUT"
+              echo "value=$SOURCE" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
 
       - name: Cache theSVG icons
         uses: actions/cache@v4
@@ -340,7 +362,7 @@ jobs:
       - name: Generate storefront
         env:
           SITE_SOURCE: ${{ steps.source.outputs.value }}
-          SITE_GATEWAY: ${{ vars.APPSPEC_IPNS_GATEWAY }}
+          SITE_GATEWAY: ${{ inputs.ipns_gateway || vars.APPSPEC_IPNS_GATEWAY || secrets.APPSPEC_IPNS_GATEWAY }}
           SITE_DEPLOY: ${{ steps.source.outputs.deploy }}
         run: |
           set -eu
@@ -396,6 +418,16 @@ jobs:
             --thesvg \
             --thesvg-cache "$HOME/.cache/appspec-site" \
             --base-url "$BASE"
+
+      - name: Refuse to deploy fixture data
+        if: steps.source.outputs.deploy == 'true'
+        run: |
+          set -eu
+          if grep -qF '"repo": "fixture/appspec-repo"' _site/data/catalog.json; then
+            echo "::error title=Fixture storefront::refusing to deploy test data from tests/fixtures/site/repo"
+            exit 1
+          fi
+          echo "catalog repo: $(sed -n 's/.*"repo": "\([^"]*\)".*/\1/p' _site/data/catalog.json | head -1)"
 
       - uses: actions/upload-pages-artifact@v3
         if: steps.source.outputs.deploy == 'true'

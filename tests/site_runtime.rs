@@ -56,6 +56,23 @@ fn runtime_generates_assets_card_actions_and_csp() {
     assert!(index.contains("Source"));
     assert!(!index.contains("appspec install"));
     assert!(!index.contains("appspec run"));
+    // The runtime reconciles every catalog grid, including packages added
+    // after the SSG build.
+    assert!(index.contains("data-runtime-grid=\"new\""));
+    assert!(index.contains("data-runtime-grid=\"updated\""));
+    assert!(index.contains("id=\"card-template\""));
+
+    let all_page = read(&out.join("page/1/index.html"));
+    // Paginated all-list keeps its static featured/rank order; new packages
+    // are surfaced by the New/Updated sections and the search page.
+    assert!(!all_page.contains("data-runtime-grid"));
+    assert!(all_page.contains("id=\"card-template\""));
+
+    let new_page = read(&out.join("new/index.html"));
+    assert!(new_page.contains("data-runtime-grid=\"new\""));
+
+    let updated_page = read(&out.join("updated/index.html"));
+    assert!(updated_page.contains("data-runtime-grid=\"updated\""));
 
     let pkg = read(&out.join("p/foo/index.html"));
     assert!(pkg.contains("data-package-page=\"foo\""));

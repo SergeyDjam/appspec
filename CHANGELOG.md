@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.41] - 2026-12-17
+
+### Fixed
+
+- **Fixture data can no longer reach GitHub Pages.** `pages-build` trims
+  `APPSPEC_SITE_SOURCE`, treats any `tests/fixtures/...` source as
+  non-deployable, and refuses to upload when the generated
+  `data/catalog.json` still contains the fixture repository marker. A stale
+  `.github/workflows/pages.yml` on a remote is now replaced by a disabled
+  placeholder, so only `ci.yml` (`pages-check`/`pages-build`/`pages`) can
+  deploy.
+- **New packages appear in the runtime catalog.** The runtime now reconciles
+  the “New” and “Updated” grids on the home page, `/new/`, `/updated/` and
+  the full `/search/` grid, not only the search page. Packages added to
+  `index.json` after the SSG build get a card without a reload; the card
+  icon is loaded from the gateway, and the title falls back to
+  `/search/?q=<name>` until the next build creates `/p/<name>/`.
+  `img-src` now includes the configured gateway origins. Paginated
+  `/page/<n>/` keeps its static featured/rank order and is refreshed by the
+  next build.
+
 ## [0.6.40] - 2026-12-14
 
 ### Fixed

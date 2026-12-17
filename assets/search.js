@@ -7,7 +7,7 @@
   const grid = document.getElementById("all-packages");
   if (!grid) return;
 
-  const cards = Array.from(grid.querySelectorAll("[data-package]"));
+  const cards = () => Array.from(grid.querySelectorAll("[data-package]"));
   const count = document.getElementById("search-count");
   const empty = document.getElementById("search-empty");
   const source = input.getAttribute("data-src") || "data/search.json";
@@ -15,7 +15,7 @@
   const apply = (query) => {
     const q = query.trim().toLowerCase();
     let visible = 0;
-    for (const card of cards) {
+    for (const card of cards()) {
       const hay = card.dataset.search || "";
       const hit = !q || hay.indexOf(q) !== -1;
       card.hidden = !hit;
@@ -33,7 +33,7 @@
     .then((list) => {
       const byName = new Map();
       for (const pkg of list) byName.set(pkg.name, pkg);
-      for (const card of cards) {
+      for (const card of cards()) {
         const pkg = byName.get(card.dataset.package);
         if (!pkg) continue;
         card.dataset.search = [
@@ -51,4 +51,5 @@
     .finally(() => apply(initial));
 
   input.addEventListener("input", () => apply(input.value));
+  new MutationObserver(() => apply(input.value)).observe(grid, { childList: true });
 })();

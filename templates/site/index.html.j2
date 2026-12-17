@@ -19,25 +19,25 @@
 </section>
 {% endif %}
 
-{% if new_cards %}
-<section class="section">
+{% if new_cards or runtime_enabled %}
+<section class="section"{% if runtime_enabled %} data-runtime-section="new"{% endif %}{% if runtime_enabled and not new_cards %} hidden{% endif %}>
   <div class="group-head">
     <h2 class="section-title"><a href="{{ new_href }}">{{ strings['section.new'] }}</a></h2>
-    <a class="group-more" href="{{ new_href }}">{{ strings['nav.more_all'] }} · {{ new_count }} →</a>
+    <a class="group-more" href="{{ new_href }}">{{ strings['nav.more_all'] }} · <span data-count="new">{{ new_count }}</span> →</a>
   </div>
-  <div class="grid">
+  <div class="grid"{% if runtime_enabled %} data-runtime-grid="new" data-runtime-limit="3"{% endif %}>
     {% for p in new_cards %}{{ ui.card(p) }}{% endfor %}
   </div>
 </section>
 {% endif %}
 
-{% if updated_cards %}
-<section class="section">
+{% if updated_cards or runtime_enabled %}
+<section class="section"{% if runtime_enabled %} data-runtime-section="updated"{% endif %}{% if runtime_enabled and not updated_cards %} hidden{% endif %}>
   <div class="group-head">
     <h2 class="section-title"><a href="{{ updated_href }}">{{ strings['section.newest'] }}</a></h2>
-    <a class="group-more" href="{{ updated_href }}">{{ strings['nav.more_all'] }} · {{ updated_count }} →</a>
+    <a class="group-more" href="{{ updated_href }}">{{ strings['nav.more_all'] }} · <span data-count="updated">{{ updated_count }}</span> →</a>
   </div>
-  <div class="grid">
+  <div class="grid"{% if runtime_enabled %} data-runtime-grid="updated" data-runtime-limit="3"{% endif %}>
     {% for p in updated_cards %}{{ ui.card(p) }}{% endfor %}
   </div>
 </section>
@@ -63,25 +63,4 @@
   </div>
 </section>
 {% endif %}
-
-<template id="card-template">
-  <article class="card" data-package="">
-    <div class="card-head">
-      <img class="card-icon" src="{{ root_prefix }}assets/placeholder.svg" alt="" width="44" height="44" loading="lazy">
-      <a class="card-title" data-field="title" href=""></a>
-    </div>
-    <p class="card-summary" data-field="summary"></p>
-    <div class="badges">
-      <span class="badge" data-field="version"></span>
-      <span class="badge" data-field="arch"></span>
-      <span class="badge" data-field="license" hidden></span>
-      <span class="badge"><span data-field="versions">0</span> {{ strings['card.versions'] }}</span>
-      <span class="badge"><span data-field="releases">0</span> {{ strings['card.releases'] }}</span>
-    </div>
-    <div class="card-actions">
-      <a class="btn-small" data-field="source" rel="noopener" hidden>{{ strings['action.source_link'] }}</a>
-      <a class="btn-small primary" data-field="start" hidden>{{ strings['action.start'] }}</a>
-    </div>
-  </article>
-</template>
 {% endblock %}
