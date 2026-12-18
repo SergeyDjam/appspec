@@ -60,6 +60,7 @@ fn runtime_generates_assets_card_actions_and_csp() {
     // after the SSG build.
     assert!(index.contains("data-runtime-grid=\"new\""));
     assert!(index.contains("data-runtime-grid=\"updated\""));
+    assert!(index.contains("data-runtime-grid=\"all\""));
     assert!(index.contains("id=\"card-template\""));
 
     let all_page = read(&out.join("page/1/index.html"));
@@ -78,6 +79,9 @@ fn runtime_generates_assets_card_actions_and_csp() {
     assert!(pkg.contains("data-package-page=\"foo\""));
     assert!(pkg.contains("appspec://bafkrei-foo-110"));
     assert!(pkg.contains("data-field=\"version\""));
+    assert!(pkg.contains("data-field=\"version-badge\""));
+    assert!(pkg.contains("data-field=\"sha256\""));
+    assert!(pkg.contains("data-runtime-versions=\"recent\""));
     assert!(!pkg.contains("appspec install"));
     assert!(!pkg.contains("appspec run"));
 }

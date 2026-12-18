@@ -9,13 +9,13 @@
 <header class="package-header" data-package-page="{{ package.name }}">
   <img class="package-icon" src="{{ icon_href }}" alt="{{ strings['action.icon'] }} {{ package.display_name }}" width="84" height="84">
   <div>
-    <h1 class="package-title">{{ package.display_name }}</h1>
-    {% if package.summary %}<p class="package-summary">{{ package.summary }}</p>{% endif %}
+    <h1 class="package-title" data-field="title">{{ package.display_name }}</h1>
+    {% if package.summary or runtime_enabled %}<p class="package-summary" data-field="summary"{% if not package.summary %} hidden{% endif %}>{{ package.summary }}</p>{% endif %}
     <div class="badges">
-      <span class="badge accent">{{ package.version }}</span>
-      <span class="badge">{{ package.arch }}</span>
-      {% if package.kind == "bundle" %}<span class="badge">{{ strings['badge.bundle'] }}</span>{% endif %}
-      {% if package.license %}<span class="badge">{{ package.license }}</span>{% endif %}
+      <span class="badge accent" data-field="version-badge">{{ package.version }}</span>
+      <span class="badge" data-field="arch-badge">{{ package.arch }}</span>
+      <span class="badge" data-field="kind-badge"{% if package.kind != "bundle" %} hidden{% endif %}>{{ strings['badge.bundle'] }}</span>
+      <span class="badge" data-field="license-badge"{% if not package.license %} hidden{% endif %}>{{ package.license }}</span>
       {% if package.is_latest %}<span class="badge accent">{{ strings['badge.latest'] }}</span>{% endif %}
     </div>
   </div>
@@ -24,9 +24,9 @@
 {% if not package.is_latest %}<p class="notice">{{ strings['label.not_latest'] }}</p>{% endif %}
 
 <div class="actions">
-  {% if package.ipfs_cid and package.is_latest %}<a class="btn primary" data-field="start" href="appspec://{{ package.ipfs_cid }}">{{ strings['action.start'] }}</a>{% endif %}
+  {% if package.is_latest %}<a class="btn primary" data-field="start"{% if package.ipfs_cid %} href="appspec://{{ package.ipfs_cid }}"{% else %} hidden{% endif %}>{{ strings['action.start'] }}</a>{% endif %}
   <a class="btn" href="{{ package.meta_href }}">{{ strings['action.metadata'] }}</a>
-  {% if package.ipfs_url %}<a class="btn" href="{{ package.ipfs_url }}" rel="noopener">{{ strings['action.ipfs'] }}</a>{% endif %}
+  {% if package.is_latest %}<a class="btn" data-field="ipfs"{% if package.ipfs_url %} href="{{ package.ipfs_url }}"{% else %} hidden{% endif %} rel="noopener">{{ strings['action.ipfs'] }}</a>{% endif %}
 </div>
 
 {% if description_html %}
@@ -50,15 +50,15 @@
   <tbody>
     <tr><th>{{ strings['label.version'] }}</th><td data-field="version">{{ package.version }} (release {{ package.release }}, epoch {{ package.epoch }})</td></tr>
     <tr><th>{{ strings['label.arch'] }}</th><td data-field="arch">{{ package.arch }}</td></tr>
-    <tr><th>{{ strings['label.kind'] }}</th><td>{{ package.kind }}</td></tr>
+    <tr><th>{{ strings['label.kind'] }}</th><td data-field="kind">{{ package.kind }}</td></tr>
     <tr><th>{{ strings['label.license'] }}</th><td data-field="license">{{ package.license }}</td></tr>
     <tr><th>{{ strings['label.size'] }}</th><td data-field="size">{{ package.size }}</td></tr>
-    <tr><th>{{ strings['label.sha256'] }}</th><td><code>{{ package.sif_sha256 }}</code></td></tr>
-    <tr><th>{{ strings['label.built'] }}</th><td>{{ package.built_at }}</td></tr>
-    <tr><th>{{ strings['label.generator'] }}</th><td>{{ package.generator }}</td></tr>
-    {% if package.base_digest %}<tr><th>{{ strings['label.base'] }}</th><td><code>{{ package.base_digest }}</code></td></tr>{% endif %}
-    <tr><th>{{ strings['label.requires'] }}</th><td>{{ package.requires | join(', ') }}</td></tr>
-    <tr><th>{{ strings['label.provides'] }}</th><td>{{ package.provides | join(', ') }}</td></tr>
+    <tr><th>{{ strings['label.sha256'] }}</th><td><code data-field="sha256">{{ package.sif_sha256 }}</code></td></tr>
+    <tr><th>{{ strings['label.built'] }}</th><td data-field="built">{{ package.built_at }}</td></tr>
+    <tr><th>{{ strings['label.generator'] }}</th><td data-field="generator">{{ package.generator }}</td></tr>
+    {% if package.base_digest %}<tr><th>{{ strings['label.base'] }}</th><td><code data-field="base">{{ package.base_digest }}</code></td></tr>{% endif %}
+    <tr><th>{{ strings['label.requires'] }}</th><td data-field="requires">{{ package.requires | join(', ') }}</td></tr>
+    <tr><th>{{ strings['label.provides'] }}</th><td data-field="provides">{{ package.provides | join(', ') }}</td></tr>
     <tr><th>{{ strings['label.conflicts'] }}</th><td>{{ package.conflicts | join(', ') }}</td></tr>
   </tbody>
 </table>
@@ -90,7 +90,7 @@
         <th>{{ strings['label.size'] }}</th>
       </tr>
     </thead>
-    <tbody>
+    <tbody data-runtime-versions="recent">
       {% for v in versions %}
       <tr>
         <td>
@@ -105,8 +105,8 @@
     </tbody>
   </table>
   {% if older_versions %}
-  <details class="versions-spoiler">
-    <summary>{{ strings['section.older_versions'] }} ({{ older_count }})</summary>
+  <details class="versions-spoiler" data-runtime-older>
+    <summary data-runtime-older-summary>{{ strings['section.older_versions'] }} ({{ older_count }})</summary>
     <table class="versions-table">
       <thead>
         <tr>
@@ -116,7 +116,7 @@
           <th>{{ strings['label.size'] }}</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody data-runtime-versions="older">
         {% for v in older_versions %}
         <tr>
           <td><a href="{{ v.href }}">{{ v.version }}-{{ v.release }}</a></td>

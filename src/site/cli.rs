@@ -97,6 +97,11 @@ pub struct BuildArgs {
     #[arg(long, value_name = "URL")]
     pub ipns_gateway: Option<String>,
 
+    /// HTTPS-прокси для HTTP-источников в браузере (шаблон с {url});
+    /// по умолчанию APPSPEC_IPNS_PROXY
+    #[arg(long, env = "APPSPEC_IPNS_PROXY", value_name = "URL")]
+    pub runtime_proxy: Option<String>,
+
     /// Профиль из repos.toml
     #[arg(long, value_name = "NAME")]
     pub profile: Option<String>,

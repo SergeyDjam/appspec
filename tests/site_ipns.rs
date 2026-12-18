@@ -92,6 +92,32 @@ fn ipns_gateway_builds_and_wires_runtime() {
     };
     let code2 = appspec::site::run(Command::Build(args)).unwrap();
 
+    // An HTTPS Pages site must not expose plain-HTTP gateways to the browser.
+    let out3 = TempDir::new("ipns-https");
+    let args = BuildArgs {
+        source: Some("ipns://k51test".into()),
+        ipns_gateway: Some(gateway.clone()),
+        out: Some(out3.path.clone()),
+        base_url: Some("https://user.github.io/appspec".into()),
+        json: true,
+        ..Default::default()
+    };
+    let code3 = appspec::site::run(Command::Build(args)).unwrap();
+
+    // With an HTTPS proxy, HTTP gateways remain usable at runtime: the
+    // browser calls the proxy origin, not the HTTP gateway directly.
+    let out4 = TempDir::new("ipns-proxy");
+    let args = BuildArgs {
+        source: Some("ipns://k51test".into()),
+        ipns_gateway: Some(gateway.clone()),
+        out: Some(out4.path.clone()),
+        base_url: Some("https://user.github.io/appspec".into()),
+        runtime_proxy: Some("https://proxy.example/fetch?url={url}".into()),
+        json: true,
+        ..Default::default()
+    };
+    let code4 = appspec::site::run(Command::Build(args)).unwrap();
+
     stop.store(true, Ordering::Relaxed);
     let _ = std::net::TcpStream::connect(("127.0.0.1", port));
     server.join().unwrap();
@@ -123,6 +149,33 @@ fn ipns_gateway_builds_and_wires_runtime() {
         serde_json::from_str(&std::fs::read_to_string(out.join("data/catalog.json")).unwrap())
             .unwrap();
     assert_eq!(dir_catalog["index_root"], false);
+
+    assert_eq!(code3, 0);
+    let https_index = std::fs::read_to_string(out3.join("index.html")).unwrap();
+    assert!(
+        !https_index.contains("http://127.0.0.1"),
+        "an HTTPS site must not wire plain-HTTP gateways into the runtime"
+    );
+    assert!(https_index.contains("data-runtime-sources=\"\""));
+    assert!(https_index.contains("connect-src 'self'"));
+    assert!(https_index.contains("img-src 'self'"));
+
+    assert_eq!(code4, 0);
+    let proxy_index = std::fs::read_to_string(out4.join("index.html")).unwrap();
+    assert!(
+        proxy_index.contains(&format!("data-runtime-sources=\"{gateway}/ipns/k51test\"")),
+        "HTTP gateway stays in runtime sources when an HTTPS proxy is configured"
+    );
+    assert!(proxy_index.contains("data-runtime-proxy=\"https://proxy.example/fetch?url={url}\""));
+    assert!(
+        !proxy_index.contains(&format!("connect-src 'self' {gateway}")),
+        "the HTTP gateway origin must not appear in CSP"
+    );
+    assert!(
+        proxy_index.contains("connect-src 'self' https://proxy.example"),
+        "CSP must allow the HTTPS proxy origin"
+    );
+    assert!(proxy_index.contains("img-src 'self' https://proxy.example"));
 }
 
 #[test]

@@ -9,11 +9,19 @@
   if (!ds.runtimeRefresh) return;
 
   const kind = ds.runtimeKind || "local";
-  const sources = (ds.runtimeSources || "")
+  const secure = window.location.protocol === "https:";
+  const rawProxy = (ds.runtimeProxy || "").trim();
+  const proxy = secure && rawProxy && !/^https:\/\//i.test(rawProxy) ? "" : rawProxy;
+  const canProxy = secure && !!proxy;
+  const rawSources = (ds.runtimeSources || "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const source = ds.runtimeSource || sources[0] || "";
+  const sources = rawSources.filter(
+    (s) => !secure || /^https:\/\//i.test(s) || canProxy,
+  );
+  let source = ds.runtimeSource || sources[0] || "";
+  if (secure && /^http:\/\//i.test(source) && !canProxy) source = sources[0] || "";
   const catalogHref = ds.runtimeCatalog || "data/catalog.json";
   const linkPrefix = ds.runtimeLinkPrefix || "";
   const placeholder = ds.runtimePlaceholder || "";
@@ -56,6 +64,15 @@
     return (n / (1024 * 1024)).toFixed(1) + " MiB";
   };
 
+  function proxied(url) {
+    if (!canProxy || !/^http:\/\//i.test(url)) return url;
+    if (proxy.indexOf("{url}") !== -1) {
+      return proxy.replace("{url}", encodeURIComponent(url));
+    }
+    const sep = proxy.indexOf("?") !== -1 ? "&" : "?";
+    return proxy + sep + "url=" + encodeURIComponent(url);
+  }
+
   function bases() {
     if (kind === "local" || !sources.length) return source ? [source] : [];
     return sources;
@@ -78,6 +95,30 @@
     return (a.epoch || 0) - (b.epoch || 0);
   }
 
+  function normVersion(key, raw) {
+    const v = raw || {};
+    const size =
+      v.kind === "bundle" ? v.bundle_size || v.sif_size || 0 : v.sif_size || 0;
+    return {
+      key: key || v.key || "",
+      version: v.version || "",
+      release: v.release || "",
+      epoch: v.epoch || 0,
+      arch: v.arch || "",
+      kind: v.kind || "sif",
+      sif_sha256: v.sif_sha256 || "",
+      sif_size: v.sif_size || 0,
+      bundle_size: v.bundle_size || 0,
+      size: size,
+      built_at: v.built_at || "",
+      generator: v.generator || "",
+      base_digest: v.base_digest || "",
+      requires: Array.isArray(v.requires) ? v.requires : [],
+      provides: Array.isArray(v.provides) ? v.provides : [],
+      ipfs_cid: v.ipfs_cid || "",
+    };
+  }
+
   function normalize(data) {
     if (!data || !data.packages) return null;
     if (typeof data.schema === "number" && data.schema > 1) return null;
@@ -87,23 +128,34 @@
     if (Array.isArray(pkgs)) {
       for (const p of pkgs) {
         if (!p || !p.name) continue;
-        const vs = Array.isArray(p.versions) ? p.versions.slice().sort(cmpVersion) : [];
+        const vs = (Array.isArray(p.versions) ? p.versions : [])
+          .map((x) => normVersion(x && (x.key || x.version + "-" + x.release), x))
+          .sort(cmpVersion);
         const v = vs.length ? vs[vs.length - 1] : null;
         list.push({
           name: p.name,
+          display_name: p.display_name || "",
           summary: p.summary || "",
           license: p.license || "",
           version: v ? v.version : p.latest || "",
           release: v ? v.release : "",
           epoch: v ? v.epoch : 0,
           arch: v ? v.arch : "",
-          size: v ? (v.kind === "bundle" ? v.bundle_size || v.sif_size : v.sif_size) : 0,
-          cid: (v && v.ipfs_cid) || "",
+          kind: v ? v.kind : "sif",
+          size: v ? v.size : 0,
+          cid: v ? v.ipfs_cid : "",
           versions: new Set(vs.map((x) => x.version)).size,
           releases: vs.length,
           source: p.source_url || p.url || "",
-          built_at: v ? v.built_at || "" : "",
+          built_at: v ? v.built_at : "",
+          sha256: v ? v.sif_sha256 : "",
+          generator: v ? v.generator : "",
+          base_digest: v ? v.base_digest : "",
+          requires: v ? v.requires : [],
+          provides: v ? v.provides : [],
           icon: "",
+          versions_list: vs,
+          latestKey: v ? v.key : "",
         });
       }
     } else if (typeof pkgs === "object") {
@@ -112,33 +164,44 @@
         const entries =
           p.versions && typeof p.versions === "object" ? Object.entries(p.versions) : [];
         entries.sort((a, b) => cmpVersion(a[1], b[1]));
-        const latest = entries.length ? entries[entries.length - 1] : null;
-        const v = latest ? latest[1] : null;
-        const key = latest ? latest[0] : "";
+        const rawLatest = entries.length ? entries[entries.length - 1] : null;
+        const key = rawLatest ? rawLatest[0] : "";
+        const raw = rawLatest ? rawLatest[1] : null;
+        const vs = entries.map(([k, x]) => normVersion(k, x));
+        const v = vs.length ? vs[vs.length - 1] : null;
         list.push({
           name: name,
+          display_name: p.display_name || "",
           summary: p.summary || "",
           license: p.license || "",
           version: v ? v.version : "",
           release: v ? v.release : "",
           epoch: v ? v.epoch : 0,
           arch: v ? v.arch : "",
-          size: v ? (v.kind === "bundle" ? v.bundle_size || v.sif_size : v.sif_size) : 0,
-          cid: (v && v.ipfs_cid) || "",
-          versions: new Set(entries.map((x) => x[1].version)).size,
-          releases: entries.length,
+          kind: v ? v.kind : "sif",
+          size: v ? v.size : 0,
+          cid: v ? v.ipfs_cid : "",
+          versions: new Set(vs.map((x) => x.version)).size,
+          releases: vs.length,
           source: p.url || "",
-          built_at: v ? v.built_at || "" : "",
+          built_at: v ? v.built_at : "",
+          sha256: v ? v.sif_sha256 : "",
+          generator: v ? v.generator : "",
+          base_digest: v ? v.base_digest : "",
+          requires: v ? v.requires : [],
+          provides: v ? v.provides : [],
           icon:
-            v && v.icon_filename && base
+            raw && raw.icon_filename && base
               ? base +
                 "/packages/" +
                 encodeURIComponent(name) +
                 "/" +
                 encodeURIComponent(key) +
                 "/" +
-                encodeURIComponent(v.icon_filename)
+                encodeURIComponent(raw.icon_filename)
               : "",
+          versions_list: vs,
+          latestKey: key,
         });
       }
     } else {
@@ -152,7 +215,7 @@
     card.dataset.search = (p.name + " " + (p.summary || "")).toLowerCase();
     const title = card.querySelector('[data-field="title"]');
     if (title) {
-      title.textContent = p.name;
+      title.textContent = p.display_name || (isNew ? p.name : title.textContent || p.name);
       // A package that appeared after the SSG build has no static page yet.
       // Link it to the search view instead of a 404 until the next rebuild.
       title.href = isNew
@@ -163,18 +226,29 @@
     }
     const img = card.querySelector(".card-icon");
     if (img) {
-      const icon = safeHttp(p.icon);
+      if (!img.dataset.runtimeIconOriginal) {
+        img.dataset.runtimeIconOriginal =
+          img.getAttribute("src") || placeholder || "";
+      }
+      const original = img.dataset.runtimeIconOriginal;
+      const icon = safeHttp(proxied(p.icon));
       if (icon) {
         if (img.getAttribute("src") !== icon) {
           img.onerror = () => {
             img.onerror = null;
-            if (placeholder) img.src = placeholder;
+            if (original) img.src = original;
           };
           img.src = icon;
         }
-      } else if (placeholder && img.getAttribute("src") !== placeholder) {
+      } else if (isNew) {
+        const fb = original || placeholder;
+        if (fb && img.getAttribute("src") !== fb) {
+          img.onerror = null;
+          img.src = fb;
+        }
+      } else if (original && img.getAttribute("src") !== original) {
         img.onerror = null;
-        img.src = placeholder;
+        img.src = original;
       }
     }
     setField(card, "summary", p.summary);
@@ -211,17 +285,138 @@
     }
   }
 
-  function fillPage(p) {
-    setField(page, "version", p.version + " (release " + p.release + ", epoch " + p.epoch + ")");
-    setField(page, "arch", p.arch);
-    setField(page, "license", p.license);
-    setField(page, "size", size(p.size));
-    const start = page.querySelector('[data-field="start"]');
-    if (start) {
-      const cid = safeCid(p.cid);
-      if (cid) start.href = "appspec://" + cid;
-      start.hidden = !cid;
+  function setAll(field, value) {
+    for (const el of document.querySelectorAll('[data-field="' + field + '"]')) {
+      el.textContent = value == null ? "" : String(value);
     }
+  }
+
+  function versionRow(pkg, v, withLatest) {
+    const tr = document.createElement("tr");
+    const first = document.createElement("td");
+    const link = document.createElement("a");
+    link.href =
+      linkPrefix +
+      "p/" +
+      encodeURIComponent(pkg.name) +
+      "/v/" +
+      encodeURIComponent(v.key) +
+      "/";
+    link.textContent = (v.version || "") + "-" + (v.release || "");
+    first.appendChild(link);
+    if (withLatest && v.key === pkg.latestKey) {
+      first.appendChild(document.createTextNode(" "));
+      const badge = document.createElement("span");
+      badge.className = "badge accent";
+      badge.textContent = ds.runtimeLatest || "latest";
+      first.appendChild(badge);
+    }
+    tr.appendChild(first);
+    for (const text of [v.arch || "", v.built_at || "", size(v.size)]) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      tr.appendChild(td);
+    }
+    return tr;
+  }
+
+  function fillPage(p) {
+    if (!page) return;
+    const versions = (p.versions_list || []).slice().reverse();
+    const v = versions.length ? versions[0] : null;
+    if (!v) return;
+
+    const title = page.querySelector('[data-field="title"]');
+    if (title && p.display_name) title.textContent = p.display_name;
+    const summary = page.querySelector('[data-field="summary"]');
+    if (summary) {
+      summary.textContent = p.summary || "";
+      summary.hidden = !p.summary;
+    }
+    setField(page, "version-badge", v.version);
+    setField(page, "arch-badge", v.arch);
+    const licenseBadge = page.querySelector('[data-field="license-badge"]');
+    if (licenseBadge) {
+      licenseBadge.textContent = p.license || "";
+      licenseBadge.hidden = !p.license;
+    }
+    const kindBadge = page.querySelector('[data-field="kind-badge"]');
+    if (kindBadge) kindBadge.hidden = v.kind !== "bundle";
+
+    setAll("version", v.version + " (release " + v.release + ", epoch " + v.epoch + ")");
+    setAll("arch", v.arch);
+    setAll("license", p.license || "");
+    setAll("size", size(v.size));
+    setAll("kind", v.kind || "");
+    setAll("sha256", v.sif_sha256 || "");
+    setAll("built", v.built_at || "");
+    setAll("generator", v.generator || "");
+    setAll("base", v.base_digest || "");
+    setAll("requires", (v.requires || []).join(", "));
+    setAll("provides", (v.provides || []).join(", "));
+
+    const start = document.querySelector('[data-field="start"]');
+    if (start) {
+      const cid = safeCid(v.ipfs_cid);
+      if (cid) {
+        start.href = "appspec://" + cid;
+        start.hidden = false;
+      } else {
+        start.removeAttribute("href");
+        start.hidden = true;
+      }
+    }
+    const ipfs = document.querySelector('[data-field="ipfs"]');
+    if (ipfs) {
+      const cid = safeCid(v.ipfs_cid);
+      if (cid) {
+        ipfs.href = "https://ipfs.io/ipfs/" + cid;
+        ipfs.hidden = false;
+      } else {
+        ipfs.removeAttribute("href");
+        ipfs.hidden = true;
+      }
+    }
+
+    const recent = document.querySelector('[data-runtime-versions="recent"]');
+    let older = document.querySelector('[data-runtime-versions="older"]');
+    let olderBox = document.querySelector("[data-runtime-older]");
+    if (!olderBox && versions.length > 3 && recent) {
+      const recentTable = recent.closest("table");
+      const section = recent.closest(".versions-section");
+      if (recentTable && section) {
+        olderBox = document.createElement("details");
+        olderBox.className = "versions-spoiler";
+        olderBox.setAttribute("data-runtime-older", "");
+        const summary = document.createElement("summary");
+        summary.setAttribute("data-runtime-older-summary", "");
+        olderBox.appendChild(summary);
+        const table = document.createElement("table");
+        table.className = "versions-table";
+        const head = recentTable.querySelector("thead");
+        if (head) table.appendChild(head.cloneNode(true));
+        older = document.createElement("tbody");
+        older.setAttribute("data-runtime-versions", "older");
+        table.appendChild(older);
+        olderBox.appendChild(table);
+        recentTable.insertAdjacentElement("afterend", olderBox);
+      }
+    }
+    if (recent) {
+      recent.textContent = "";
+      for (const item of versions.slice(0, 3)) recent.appendChild(versionRow(p, item, true));
+    }
+    if (older) {
+      older.textContent = "";
+      for (const item of versions.slice(3)) older.appendChild(versionRow(p, item, false));
+    }
+    const olderSummary = document.querySelector("[data-runtime-older-summary]");
+    const olderCount = Math.max(0, versions.length - 3);
+    if (olderSummary) {
+      olderSummary.textContent =
+        (ds.runtimeOlderLabel || "Older versions") + " (" + olderCount + ")";
+    }
+    if (olderBox) olderBox.hidden = versions.length <= 3;
   }
 
   function gridList(model, scope) {
@@ -243,6 +438,14 @@
     const limit = parseInt(grid.dataset.runtimeLimit || "0", 10);
     const pageNo = parseInt(grid.dataset.runtimePage || "0", 10);
     const pageSize = parseInt(grid.dataset.runtimePageSize || "0", 10);
+    if (grid.dataset.runtimeMode === "update") {
+      const byName = new Map(model.list.map((p) => [p.name, p]));
+      for (const card of Array.from(grid.querySelectorAll("[data-package]"))) {
+        const p = byName.get(card.dataset.package);
+        if (p) fillCard(card, p, false);
+      }
+      return;
+    }
     let list = gridList(model, scope);
     if (pageNo > 0 && pageSize > 0) {
       list = list.slice((pageNo - 1) * pageSize, pageNo * pageSize);
@@ -312,7 +515,7 @@
     const ctrl = new AbortController();
     const abort = setTimeout(() => ctrl.abort(), 15000);
     try {
-      return await fetch(url, {
+      return await fetch(proxied(url), {
         cache: "no-store",
         signal: ctrl.signal,
         headers: headers,

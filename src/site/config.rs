@@ -37,6 +37,8 @@ pub struct Config {
     /// (`data/catalog.json`).
     pub runtime_source: Option<String>,
     pub runtime_sources: Vec<String>,
+    /// HTTPS-шаблон прокси для HTTP-источников в браузере (`{url}`).
+    pub runtime_proxy: Option<String>,
     pub service_worker: bool,
     pub runtime_cache: String,
 
@@ -136,6 +138,8 @@ struct RawRuntime {
     service_worker: Option<bool>,
     #[serde(default)]
     cache: Option<String>,
+    #[serde(default)]
+    proxy: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -323,7 +327,8 @@ impl Config {
             .or_else(|| raw.runtime.refresh.clone())
             .unwrap_or_else(|| DEFAULT_REFRESH.to_string());
         let runtime_refresh_secs = parse_interval(&refresh_str)?;
-        let runtime_sources: Vec<String> = if !runtime_enabled {
+        let base_url = args.base_url.clone().unwrap_or(raw.site.base_url.clone());
+        let mut runtime_sources: Vec<String> = if !runtime_enabled {
             Vec::new()
         } else if kind == "ipns" {
             let name = ipns.as_deref().unwrap_or("");
@@ -334,6 +339,42 @@ impl Config {
         } else {
             url.clone().into_iter().collect()
         };
+        let secure_page = base_url
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("https://");
+        let runtime_proxy = args
+            .runtime_proxy
+            .clone()
+            .or_else(|| raw.runtime.proxy.clone())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .and_then(|p| {
+                if !secure_page || p.starts_with("https://") {
+                    Some(p)
+                } else {
+                    eprintln!(
+                        "warning: ignoring non-HTTPS runtime proxy {p}; \
+                         an HTTPS page cannot use an HTTP proxy"
+                    );
+                    None
+                }
+            });
+        // A page served over HTTPS cannot fetch plain HTTP in the browser
+        // (mixed content). Keep HTTP gateways for the build-time HTTP client
+        // and expose only HTTPS sources to the runtime/CSP unless an HTTPS
+        // proxy is configured for them.
+        if secure_page && runtime_proxy.is_none() {
+            let before = runtime_sources.len();
+            runtime_sources.retain(|s| s.starts_with("https://"));
+            if runtime_sources.len() != before {
+                eprintln!(
+                    "warning: dropped {} plain-HTTP runtime source(s) for an HTTPS site; \
+                     add an HTTPS IPNS gateway or set [runtime] proxy for live updates",
+                    before - runtime_sources.len()
+                );
+            }
+        }
         let runtime_source = runtime_sources.first().cloned();
 
         let source = SourceConfig {
@@ -354,7 +395,7 @@ impl Config {
         Ok(Config {
             title: raw.site.title,
             description: raw.site.description,
-            base_url: args.base_url.clone().unwrap_or(raw.site.base_url),
+            base_url,
             languages,
             out: args.out.clone().unwrap_or(raw.site.out),
             page_size: args.page_size.unwrap_or(raw.site.page_size),
@@ -376,6 +417,7 @@ impl Config {
             runtime_kind: source_kind_for_runtime(&source),
             runtime_source,
             runtime_sources,
+            runtime_proxy,
             service_worker: raw.runtime.service_worker.unwrap_or(false),
             runtime_cache: raw
                 .runtime
@@ -496,6 +538,39 @@ mod tests {
             Some("https://dweb.link/ipns/k51test")
         );
         assert_eq!(cfg.runtime_kind, "ipns");
+    }
+
+    #[test]
+    fn https_site_uses_only_https_runtime_gateways() {
+        let args = BuildArgs {
+            source: Some("ipns://k51test".into()),
+            ipns_gateway: Some("http://127.0.0.1:38080,https://gateway.example".into()),
+            base_url: Some("https://user.github.io/appspec".into()),
+            ..Default::default()
+        };
+        let cfg = Config::load(&args).unwrap();
+        assert_eq!(
+            cfg.runtime_sources,
+            vec!["https://gateway.example/ipns/k51test"]
+        );
+
+        let proxied = BuildArgs {
+            runtime_proxy: Some("https://proxy.example/fetch?url={url}".into()),
+            ..args.clone()
+        };
+        let cfg = Config::load(&proxied).unwrap();
+        assert_eq!(cfg.runtime_sources.len(), 2);
+        assert_eq!(
+            cfg.runtime_proxy.as_deref(),
+            Some("https://proxy.example/fetch?url={url}")
+        );
+
+        let http = BuildArgs {
+            base_url: Some("http://localhost:8080".into()),
+            ..args
+        };
+        let cfg = Config::load(&http).unwrap();
+        assert_eq!(cfg.runtime_sources.len(), 2);
     }
 
     #[test]
