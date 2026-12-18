@@ -44,6 +44,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
 
+В GitHub Releases публикуются `appspec-mcp-<ver>-linux-<arch>.tar.gz`
+(glibc: x86_64, aarch64, riscv64) и
+`appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` (статический musl из Alpine:
+x86_64, aarch64) вместе с `README.md` и `config.example.toml`.
+
 ## Запуск
 
 ```sh

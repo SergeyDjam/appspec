@@ -49,6 +49,20 @@ Runtime dependencies:
 | tar | unpack `.tar.gz` / `.tgz` in bundles |
 | zip | only for `cargo test` (generating test `.vsix`) |
 
+### Release artifacts
+
+GitHub Releases publish prebuilt tarballs with `.sha256` checksums:
+
+| Artifact | Contents |
+|----------|----------|
+| `appspec-<ver>-linux-<arch>.tar.gz` | `appspec` (glibc), README, docs |
+| `appspec-mcp-<ver>-linux-<arch>.tar.gz` | `appspec-mcp`, README, example config |
+| `appspec-<ver>-linux-musl-<arch>.tar.gz` | statically linked `appspec` (Alpine/musl) |
+| `appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` | statically linked `appspec-mcp` (Alpine/musl) |
+
+Glibc artifacts are built for `x86_64`, `aarch64`, `riscv64`; static musl
+artifacts are built in Alpine for `x86_64` and `aarch64`.
+
 ### Bash completion
 
 ```sh

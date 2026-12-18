@@ -48,6 +48,20 @@ install -m755 target/release/appspec ~/.local/bin/
 | tar | распаковка `.tar.gz` / `.tgz` в bundle |
 | zip | только для `cargo test` (генерация тестовых `.vsix`) |
 
+### Релизные артефакты
+
+В GitHub Releases публикуются готовые tar.gz и `.sha256`:
+
+| Артефакт | Содержимое |
+|----------|------------|
+| `appspec-<ver>-linux-<arch>.tar.gz` | `appspec` (glibc), README, docs |
+| `appspec-mcp-<ver>-linux-<arch>.tar.gz` | `appspec-mcp`, README, пример конфига |
+| `appspec-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec` (Alpine/musl) |
+| `appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec-mcp` (Alpine/musl) |
+
+Glibc-сборки собираются для `x86_64`, `aarch64`, `riscv64`; статические
+musl-сборки — в Alpine для `x86_64` и `aarch64`.
+
 ### Bash completion
 
 ```sh
