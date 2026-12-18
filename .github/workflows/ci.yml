@@ -16,9 +16,17 @@ on:
         description: "Comma-separated IPNS gateways; overrides APPSPEC_IPNS_GATEWAY"
         required: false
         type: string
+      runtime_proxy:
+        description: "HTTPS proxy template for HTTP gateways (contains {url}); overrides APPSPEC_IPNS_PROXY"
+        required: false
+        type: string
+  schedule:
+    # Refresh the static storefront from HTTP gateways. Browsers cannot do
+    # this themselves on an HTTPS page (mixed content), so the build does it.
+    - cron: '17 */2 * * *'
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -33,6 +41,7 @@ jobs:
   # -------------------------------------------------------------------------
   lint:
     name: lint
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -279,6 +288,151 @@ jobs:
             --thesvg \
             --thesvg-cache "$HOME/.cache/appspec-site"
 
+  pages-refresh:
+    name: refresh pages
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    outputs:
+      deploy: ${{ steps.source.outputs.deploy }}
+    concurrency:
+      group: pages-refresh
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check legacy Pages workflow
+        run: |
+          set -eu
+          LEGACY=$(grep -rl 'deploy-pages' .github/workflows 2>/dev/null | grep -v '^\.github/workflows/ci.yml$' || true)
+          if [ -n "$LEGACY" ]; then
+            echo "::error title=Legacy pages workflow::these workflow files still deploy Pages: $LEGACY. Delete them or replace them with the disabled placeholder from this tree."
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pages-refresh
+
+      - name: Build appspec
+        run: cargo build --release --locked -p appspec
+
+      - name: Use appspec
+        run: echo "APPSPEC_BIN=target/release/appspec" >> "$GITHUB_ENV"
+
+      - name: Resolve Pages source
+        id: source
+        env:
+          SITE_SOURCE: ${{ vars.APPSPEC_SITE_SOURCE || secrets.APPSPEC_SITE_SOURCE }}
+        run: |
+          set -eu
+          SOURCE="$(printf '%s' "${SITE_SOURCE:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          case "$SOURCE" in
+            ""|tests/fixtures/site/repo|tests/fixtures/site/repo/|./tests/fixtures/site/repo|./tests/fixtures/site/repo/|tests/fixtures/*|./tests/fixtures/*|*/tests/fixtures/*)
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+              echo "value=tests/fixtures/site/repo" >> "$GITHUB_OUTPUT"
+              echo "::warning title=Pages refresh skipped::APPSPEC_SITE_SOURCE is empty or points to test fixtures; nothing is deployed."
+              ;;
+            *)
+              echo "deploy=true" >> "$GITHUB_OUTPUT"
+              echo "value=$SOURCE" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - name: Cache theSVG icons
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/appspec-site
+          key: thesvg-${{ hashFiles('src/site/thesvg.rs', 'Cargo.lock') }}
+          restore-keys: |
+            thesvg-
+
+      - name: Configure Pages
+        id: pages
+        if: steps.source.outputs.deploy == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Generate storefront
+        env:
+          SITE_SOURCE: ${{ steps.source.outputs.value }}
+          SITE_GATEWAY: ${{ vars.APPSPEC_IPNS_GATEWAY || secrets.APPSPEC_IPNS_GATEWAY }}
+          SITE_PROXY: ${{ vars.APPSPEC_IPNS_PROXY || secrets.APPSPEC_IPNS_PROXY }}
+          SITE_DEPLOY: ${{ steps.source.outputs.deploy }}
+        run: |
+          set -eu
+          SOURCE="${SITE_SOURCE}"
+          GATEWAY="${SITE_GATEWAY:-}"
+          PROXY="${SITE_PROXY:-}"
+
+          case "$SOURCE" in
+            https://*.ipns.inbrowser.link|https://*.ipns.inbrowser.link/*)
+              NAME="${SOURCE#https://}"
+              NAME="${NAME%%.ipns.inbrowser.link*}"
+              if [ -z "$GATEWAY" ]; then
+                echo "ERROR: $SOURCE is a browser-only service-worker gateway." >&2
+                echo "Set APPSPEC_IPNS_GATEWAY to a raw IPFS gateway." >&2
+                exit 1
+              fi
+              SOURCE="ipns://$NAME"
+              ;;
+          esac
+
+          IPNS_ARGS=""
+          case "$SOURCE" in
+            ipns://*) [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY" ;;
+          esac
+          [ -z "$PROXY" ] || export APPSPEC_IPNS_PROXY="$PROXY"
+
+          BASE="${{ steps.pages.outputs.base_url }}"
+          if [ -z "$BASE" ]; then
+            BASE="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          fi
+          echo "site source:  $SOURCE"
+          echo "site deploy:  ${SITE_DEPLOY}"
+          if [ -n "$GATEWAY" ]; then echo "site gateway: $GATEWAY"; fi
+          echo "site base:    $BASE"
+          "$APPSPEC_BIN" site build \
+            --source "$SOURCE" \
+            $IPNS_ARGS \
+            --out _site \
+            --lang en,ru \
+            --search \
+            --thesvg \
+            --thesvg-cache "$HOME/.cache/appspec-site" \
+            --base-url "$BASE" \
+            --json
+          "$APPSPEC_BIN" site check \
+            --source "$SOURCE" \
+            $IPNS_ARGS \
+            --out _site \
+            --lang en,ru \
+            --search \
+            --thesvg \
+            --thesvg-cache "$HOME/.cache/appspec-site" \
+            --base-url "$BASE"
+
+      - name: Refuse to deploy fixture data
+        if: steps.source.outputs.deploy == 'true'
+        run: |
+          set -eu
+          if grep -qF '"repo": "fixture/appspec-repo"' _site/data/catalog.json; then
+            echo "::error title=Fixture storefront::refusing to deploy test data from tests/fixtures/site/repo"
+            exit 1
+          fi
+          echo "catalog repo: $(sed -n 's/.*"repo": "\([^"]*\)".*/\1/p' _site/data/catalog.json | head -1)"
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.source.outputs.deploy == 'true'
+        with:
+          path: _site
+
   pages-build:
     name: build pages
     needs: build
@@ -363,11 +517,13 @@ jobs:
         env:
           SITE_SOURCE: ${{ steps.source.outputs.value }}
           SITE_GATEWAY: ${{ inputs.ipns_gateway || vars.APPSPEC_IPNS_GATEWAY || secrets.APPSPEC_IPNS_GATEWAY }}
+          SITE_PROXY: ${{ inputs.runtime_proxy || vars.APPSPEC_IPNS_PROXY || secrets.APPSPEC_IPNS_PROXY }}
           SITE_DEPLOY: ${{ steps.source.outputs.deploy }}
         run: |
           set -eu
           SOURCE="${SITE_SOURCE}"
           GATEWAY="${SITE_GATEWAY:-}"
+          PROXY="${SITE_PROXY:-}"
 
           # inbrowser.link is a browser-only Service Worker gateway and
           # deliberately returns 403 to non-browser HTTP clients. Convert it
@@ -390,6 +546,7 @@ jobs:
           case "$SOURCE" in
             ipns://*) [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY" ;;
           esac
+          [ -z "$PROXY" ] || export APPSPEC_IPNS_PROXY="$PROXY"
 
           BASE="${{ steps.pages.outputs.base_url }}"
           if [ -z "$BASE" ]; then
@@ -436,8 +593,11 @@ jobs:
 
   pages:
     name: deploy pages
-    needs: pages-build
-    if: needs.pages-build.outputs.deploy == 'true'
+    needs: [pages-build, pages-refresh]
+    if: >-
+      always() &&
+      (needs.pages-build.outputs.deploy == 'true' ||
+       needs.pages-refresh.outputs.deploy == 'true')
     runs-on: ubuntu-22.04
     permissions:
       pages: write

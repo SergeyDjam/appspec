@@ -49,7 +49,7 @@
     <h2 class="section-title"><a href="{{ all_href }}">{{ strings['section.all'] }}</a></h2>
     <a class="group-more" href="{{ all_href }}">{{ strings['nav.more_all'] }} · {{ counts.packages }} →</a>
   </div>
-  <div class="grid">
+  <div class="grid"{% if runtime_enabled %} data-runtime-grid="all" data-runtime-mode="update" data-runtime-limit="3"{% endif %}>
     {% for p in packages %}{{ ui.card(p) }}{% endfor %}
   </div>
 </section>

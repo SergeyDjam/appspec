@@ -630,6 +630,10 @@ fn base_ctx(
         Value::from(cfg.runtime_sources.join(",")),
     );
     ctx.insert(
+        "runtime_proxy",
+        Value::from(cfg.runtime_proxy.clone().unwrap_or_default()),
+    );
+    ctx.insert(
         "runtime_link_prefix",
         Value::from(format!("{root_prefix}{locale_prefix}")),
     );
@@ -714,6 +718,19 @@ fn build_csp(cfg: &Config) -> String {
     } else {
         Vec::new()
     };
+    let secure_page = cfg
+        .base_url
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("https://");
+    if secure_page {
+        if let Some(proxy) = &cfg.runtime_proxy {
+            if let Some(origin) = origin_of(proxy) {
+                origins.push(origin);
+            }
+        }
+        origins.retain(|o| o.starts_with("https://"));
+    }
     origins.sort();
     origins.dedup();
     let connect = if cfg.runtime_enabled {
@@ -1258,6 +1275,7 @@ mod tests {
             runtime_kind: "local".into(),
             runtime_source: None,
             runtime_sources: Vec::new(),
+            runtime_proxy: None,
             service_worker: false,
             runtime_cache: "localStorage".into(),
             icons_thesvg: false,

@@ -25,6 +25,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `img-src` now includes the configured gateway origins. Paginated
   `/page/<n>/` keeps its static featured/rank order and is refreshed by the
   next build.
+- **No mixed-content requests from HTTPS Pages.** When `--base-url` is
+  `https://…`, plain-HTTP IPNS gateways remain available to the build-time
+  HTTP client but are removed from runtime sources and CSP. The runtime also
+  drops `http://` sources itself when the page is opened over HTTPS, so a
+  stale build cannot trigger blocked requests. Set
+  `[runtime] proxy`/`--runtime-proxy`/`APPSPEC_IPNS_PROXY` to an HTTPS proxy
+  template with `{url}` to keep using HTTP gateways from the browser; the
+  runtime sends HTTP URLs through that proxy and CSP allows only its origin.
+  Without an HTTPS gateway or proxy the runtime falls back to the static
+  `data/catalog.json` snapshot.
+- **Scheduled storefront refresh.** A new `pages-refresh` job runs every two
+  hours (`schedule`) and rebuilds/deploys the static site from the configured
+  HTTP/IPNS gateways on the server, where mixed content does not apply. This
+  keeps new packages and package pages up to date for setups that cannot use
+  HTTPS gateways or a proxy; `workflow_dispatch` still allows an immediate
+  rebuild.
+- **Runtime refresh keeps icons and updates package pages.** Existing cards
+  no longer lose their SSG icon when the live index has no `icon_filename`;
+  the home “All” preview updates existing cards in place without reordering.
+  An updated package page now refreshes its version badge, summary, facts
+  (`sha256`, `built`, `generator`, `requires`/`provides`), Start/IPFS links
+  and version history (creating/reusing the collapsible older-versions
+  section).
 
 ## [0.6.40] - 2026-12-14
 

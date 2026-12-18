@@ -49,6 +49,16 @@ gateway: `https://<gateway>/ipns/<name>` или
 поддерживаются (например, `http://ipfs.filebase.io` → `https://`); лучше
 сразу указывать `https://`.
 
+Смешанный контент: если сайт открыт по `https://`, браузер блокирует
+`http://` gateway (fetch и иконки). При `--base-url https://…` без прокси
+сборщик оставляет HTTP-gateway только для серверной сборки, а в runtime и
+CSP попадают лишь `https://` источники. Чтобы использовать и HTTP-gateway
+из браузера, задайте `[runtime] proxy`/`--runtime-proxy`/
+`APPSPEC_IPNS_PROXY` с HTTPS-прокси: рантайм будет отправлять HTTP-URL
+через него. Если нет ни HTTPS-gateway, ни прокси, рантайм работает от
+статического `data/catalog.json`; новые пакеты появятся после следующей
+сборки сайта.
+
 Повторный `init` не перезаписывает `site.toml` без `--force`; шаблоны,
 ассеты и `catalog/` сохраняются.
 
@@ -94,8 +104,13 @@ appspec site check --config site/site.toml --out site/public
   если на remote остался прошлый workflow, синхронизация дерева перезапишет
   его, и он больше не сможет задеплоить тестовые данные.
 - для ручной проверки/публикации у `workflow_dispatch` есть inputs
-  `site_source` и `ipns_gateway`; они перекрывают
-  `APPSPEC_SITE_SOURCE`/`APPSPEC_IPNS_GATEWAY`.
+  `site_source`, `ipns_gateway` и `runtime_proxy`; они перекрывают
+  `APPSPEC_SITE_SOURCE`/`APPSPEC_IPNS_GATEWAY`/`APPSPEC_IPNS_PROXY`.
+- `pages-refresh` запускается по расписанию (каждые 2 часа) и пересобирает
+  статическую витрину из HTTP-gateway на сервере. Это работает без
+  HTTPS-прокси и без mixed content; новые пакеты/страницы появляются в
+  пределах интервала. Для немедленного обновления запустите `pages-build`
+  вручную.
 
 Так тестовые данные никогда не попадают на опубликованный сайт.
 
@@ -136,6 +151,7 @@ ipns_gateway = "https://ipfs.io"
 [runtime]
 enabled = true
 refresh = "60m"         # интервал опроса
+proxy = "https://proxy.example/fetch?url={url}"  # HTTPS-прокси для HTTP-источников
 service_worker = false  # кэш оболочки (same-origin)
 cache = "localStorage"
 ```
@@ -155,8 +171,19 @@ cache = "localStorage"
   заголовка ведёт на `/search/?q=<name>` вместо несуществующей `/p/<name>/`.
   Пагинированный `/page/<n>/` сохраняет статический порядок
   featured/rank и обновляется следующей сборкой.
+- Обновлённые карточки сохраняют SSG-иконку, если в индексе нет
+  `icon_filename`; блок «Все» на главной обновляет поля существующих карточек
+  без перестановки. Страница пакета после refresh обновляет бейдж версии,
+  summary, facts (`sha256`, `built`, `generator`, `requires`/`provides`),
+  ссылки «Старт»/IPFS и таблицу версий (со сворачиванием старых версий).
 - CSP: `script-src 'self'`, `connect-src`/`img-src` ограничены origin
   источника; с `--no-runtime` (и без поиска) — `script-src 'none'`.
+- HTTP-gateway из `[source]`/`APPSPEC_IPNS_GATEWAY` сборка использует
+  напрямую, но HTTPS-страница не может обращаться к `http://` из браузера.
+  Задайте `[runtime] proxy = "https://proxy.example/fetch?url={url}"`
+  (CLI `--runtime-proxy`, env `APPSPEC_IPNS_PROXY`): рантайм отправляет
+  HTTP-URL через HTTPS-прокси, а CSP разрешает origin прокси. Без прокси
+  HTTP-источники отбрасываются из runtime/CSP.
 
 ### Поиск (`--search`)
 
