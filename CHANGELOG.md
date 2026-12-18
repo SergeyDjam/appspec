@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.42] - 2026-12-18
+
+### Added
+
+- **`appspec-mcp` release artifacts.** The release build now packages and
+  publishes `appspec-mcp-<version>-linux-<arch>.tar.gz` (with `README.md` and
+  `config.example.toml`) alongside `appspec-<version>-linux-<arch>.tar.gz`
+  for `x86_64`, `aarch64` and `riscv64` glibc targets. Packaging is shared
+  through `scripts/package-release.sh`.
+- **Static musl builds based on Alpine.** A new `build-musl` job compiles
+  `appspec` and `appspec-mcp` inside `rust:alpine` for
+  `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, verifies the
+  binaries are statically linked and runnable, and publishes
+  `appspec-<version>-linux-musl-<arch>.tar.gz` and
+  `appspec-mcp-<version>-linux-musl-<arch>.tar.gz`. The `release` job now
+  waits for both glibc and musl builds.
+
 ## [0.6.41] - 2026-12-17
 
 ### Fixed

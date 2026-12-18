@@ -44,6 +44,8 @@
   `[runtime] proxy` (mixed content); `pages-refresh` по расписанию
   пересобирает статическую витрину из HTTP-gateway на сервере; runtime
   сохраняет SSG-иконки и обновляет страницу пакета.
+- 0.6.42: релизные артефакты `appspec-mcp` для glibc и статические
+  musl-сборки `appspec`/`appspec-mcp` на базе Alpine для x86_64 и aarch64.
 
 ## Осталось из прежнего плана
 
