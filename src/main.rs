@@ -101,6 +101,9 @@ enum Cmd {
         /// Только подготовить (pull + launcher), не запускать
         #[arg(long)]
         dry_run: bool,
+        /// Аргументы, передаваемые запускаемому приложению (после `--`)
+        #[arg(last = true)]
+        args: Vec<String>,
     },
 
     /// Остановить instance, оставленный `appspec run` в режиме persist
@@ -297,6 +300,7 @@ fn main() {
             refresh,
             build,
             dry_run,
+            args,
         } => cmd_run(
             &spec,
             from.as_deref(),
@@ -307,6 +311,7 @@ fn main() {
             refresh,
             build,
             dry_run,
+            &args,
         )
         .map(|_| 0),
         Cmd::Stop { spec } => cmd_stop(&spec).map(|_| 0),
@@ -319,7 +324,7 @@ fn main() {
                     ..Default::default()
                 },
             )
-            .and_then(|_| cmd_run(&s, None, None, None, &[], false, false, false, false))
+            .and_then(|_| cmd_run(&s, None, None, None, &[], false, false, false, false, &[]))
             .map(|_| 0)
         }
         Cmd::Clean { spec, purge } => cmd_clean(&spec, purge).map(|_| 0),
@@ -1185,9 +1190,10 @@ fn cmd_run(
     refresh: bool,
     build: bool,
     dry_run: bool,
+    app_args: &[String],
 ) -> Result<()> {
     if let Some(cid) = spec.strip_prefix("appspec://") {
-        return cmd_run_appspec_uri(cid, dry_run);
+        return cmd_run_appspec_uri(cid, dry_run, app_args);
     }
     if is_package_name(spec) {
         if build {
@@ -1202,6 +1208,7 @@ fn cmd_run(
             allow_unsigned,
             refresh,
             dry_run,
+            app_args,
         );
     }
     if dry_run {
@@ -1209,12 +1216,12 @@ fn cmd_run(
     }
     let spec_path = Path::new(spec);
     match spec_kind(spec_path)? {
-        SpecKind::App => cmd_run_app(spec_path, build),
+        SpecKind::App => cmd_run_app(spec_path, build, app_args),
         SpecKind::Bundle => {
             if build {
                 log("bundle: --build не требуется — bundle build сам обновляет SIF");
             }
-            cmd_run_bundle(spec_path)
+            cmd_run_bundle(spec_path, app_args)
         }
     }
 }
@@ -1418,6 +1425,7 @@ fn cmd_run_bundle_package(
     trusted_keys: &[PathBuf],
     allow_unsigned: bool,
     dry_run: bool,
+    app_args: &[String],
 ) -> Result<()> {
     let pkg_dir = local_root.packages_dir().join(name).join(ver_key);
     if !pkg_dir.join("manifest.json").is_file() || !pkg_dir.join("spec.appspec").is_file() {
@@ -1526,6 +1534,7 @@ fn cmd_run_bundle_package(
     log(format!("Running {}", launcher.display()));
     let status = Command::new("/bin/sh")
         .arg(&launcher)
+        .args(app_args)
         .status()
         .context("failed to spawn bundle launcher")?;
     if !status.success() {
@@ -1846,6 +1855,7 @@ fn install_package(
             trusted_keys,
             allow_unsigned,
             true,
+            &[],
         )?;
         let spec_path = pkg_dir.join("spec.appspec");
         let bname = bundle_name(&spec_path)?;
@@ -1915,6 +1925,7 @@ fn cmd_run_package(
     allow_unsigned: bool,
     refresh: bool,
     dry_run: bool,
+    app_args: &[String],
 ) -> Result<()> {
     let (name, ver_spec) = crate::repo::run_package::parse_package_ref(target)?;
     log(format!("run: package={} ver_spec={:?}", name, ver_spec));
@@ -1933,6 +1944,7 @@ fn cmd_run_package(
             }
             let status = Command::new("/bin/sh")
                 .arg(&launcher)
+                .args(app_args)
                 .status()
                 .with_context(|| format!("spawning {}", launcher.display()))?;
             if !status.success() {
@@ -1962,6 +1974,7 @@ fn cmd_run_package(
             trusted_keys,
             allow_unsigned,
             dry_run,
+            app_args,
         );
     }
     log(format!(
@@ -2035,6 +2048,7 @@ fn cmd_run_package(
     log(format!("Running {}", launcher_path.display()));
     let status = Command::new("/bin/sh")
         .arg(&launcher_path)
+        .args(app_args)
         .status()
         .context("failed to spawn launcher")?;
     if !status.success() {
@@ -2043,7 +2057,7 @@ fn cmd_run_package(
     Ok(())
 }
 
-fn cmd_run_app(spec_path: &Path, build: bool) -> Result<()> {
+fn cmd_run_app(spec_path: &Path, build: bool, app_args: &[String]) -> Result<()> {
     let spec = load_spec(spec_path)?;
     let dir = spec_dir(spec_path);
     let name = &spec.package.name;
@@ -2100,6 +2114,7 @@ fn cmd_run_app(spec_path: &Path, build: bool) -> Result<()> {
     log(format!("Running {}", launcher.display()));
     let status = Command::new("/bin/sh")
         .arg(&launcher)
+        .args(app_args)
         .status()
         .context("failed to spawn launcher")?;
     if !status.success() {
@@ -2108,7 +2123,7 @@ fn cmd_run_app(spec_path: &Path, build: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_run_bundle(bundle_path: &Path) -> Result<()> {
+fn cmd_run_bundle(bundle_path: &Path, app_args: &[String]) -> Result<()> {
     use crate::bundle;
 
     let args = bundle::commands::BuildArgs {
@@ -2145,6 +2160,7 @@ fn cmd_run_bundle(bundle_path: &Path) -> Result<()> {
     log(format!("Running {}", launcher.display()));
     let status = Command::new("/bin/sh")
         .arg(&launcher)
+        .args(app_args)
         .status()
         .context("failed to spawn bundle launcher")?;
     if !status.success() {
@@ -2176,9 +2192,8 @@ fn stop_bundle_base_instances(name: &str) {
 
 /// Остановить instance, оставленный `appspec run` в режиме persist.
 ///
-/// Имя instance = `[package].name`. Ровно то же имя генерирует
-/// `run.sh.j2` для одиночных spec'ов. Bundle-сценарий сюда не попадает:
-/// у него свои instance'ы, останавливаемые `appspec bundle clean`.
+/// Для одиночного spec'а имя instance = `[package].name`; для bundle —
+/// все instance'ы с префиксом `<bundle.name>-` (base и компоненты).
 fn cmd_stop(spec_path: &Path) -> Result<()> {
     match spec_kind(spec_path)? {
         SpecKind::App => {
@@ -2217,11 +2232,38 @@ fn cmd_stop(spec_path: &Path) -> Result<()> {
             Ok(())
         }
         SpecKind::Bundle => {
-            bail!(
-                "appspec stop — только для одиночных spec'ов. \
-                 Bundle-инстансы останавливаются через `appspec bundle clean` \
-                 или автоматически по trap'у в run.<bundle>.sh"
-            );
+            let name = bundle_name(spec_path)?;
+            let prefix = format!("{name}-");
+            let list = Command::new("apptainer")
+                .args(["instance", "list"])
+                .output()
+                .context("failed to run `apptainer instance list`")?;
+            let text = String::from_utf8_lossy(&list.stdout);
+            let running: Vec<String> = text
+                .lines()
+                .skip(1)
+                .filter_map(|l| l.split_whitespace().next())
+                .filter(|n| n.starts_with(&prefix))
+                .map(str::to_string)
+                .collect();
+
+            if running.is_empty() {
+                log(format!("instance '{}' не запущен", name));
+                return Ok(());
+            }
+
+            for inst in &running {
+                log(format!("stopping instance '{}'", inst));
+                let status = Command::new("apptainer")
+                    .args(["instance", "stop", inst])
+                    .status()
+                    .context("failed to spawn apptainer")?;
+                if !status.success() {
+                    bail!("`apptainer instance stop {}` вернул ошибку", inst);
+                }
+            }
+            log(format!("instance '{}' остановлен", name));
+            Ok(())
         }
     }
 }
@@ -2294,7 +2336,7 @@ fn cmd_clean_bundle(bundle_path: &Path, purge: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_run_appspec_uri(cid: &str, dry_run: bool) -> Result<()> {
+fn cmd_run_appspec_uri(cid: &str, dry_run: bool, app_args: &[String]) -> Result<()> {
     let cid = cid.trim();
     if cid.is_empty() {
         bail!("appspec://: пустой CID");
@@ -2343,7 +2385,7 @@ fn cmd_run_appspec_uri(cid: &str, dry_run: bool) -> Result<()> {
         ));
         return Ok(());
     }
-    cmd_run_app(&spec_path, false)
+    cmd_run_app(&spec_path, false, app_args)
 }
 
 fn find_in_path(name: &str) -> Option<PathBuf> {

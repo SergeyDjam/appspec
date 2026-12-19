@@ -4,8 +4,9 @@
 Ворота `Gate N` закрываются только при зелёных тестах.
 
 Текущий статус: **T0–T6 и T7.1–T7.4 реализованы**, 97 тестов,
-`clippy -D warnings` и `fmt --check` зелёные. Остались MCP Tasks extension
-и T7.5.
+`clippy -D warnings` и `fmt --check` зелёные. Остались T7.1c, T7.2b,
+T7.3b и T7.5. Релизные артефакты `appspec-mcp` (glibc и static musl)
+публикуются с 0.6.42.
 
 ---
 
@@ -95,7 +96,7 @@ Read-инструменты зелёные на mock и реальных TOML-ф
 
 ---
 
-## T6 — HTTP, документация, CI — NEXT
+## T6 — HTTP, документация, CI — DONE
 
 - [x] 6.1 Streamable HTTP + Bearer + `/health` + `/` 404 — `HT-1..HT-5`, `AC-5`
 - [x] 6.2 `README.md`, `config.example.toml` — `QA-4`
@@ -108,6 +109,9 @@ Read-инструменты зелёные на mock и реальных TOML-ф
 - [x] 6.5 `cargo build --release` и smoke против реального `appspec` — `AC-1`
       _Проверено: health 0.6.35, spec_validate(strawberry)=valid,
       build_plan + spec_render(dry_run) на реальном CLI._
+- [x] 6.6 Релизные артефакты `appspec-mcp` (glibc + static musl на Alpine) — `QA-3`
+      _Добавлено в 0.6.42: `scripts/package-release.sh`, артефакты
+      `appspec-mcp-<ver>-linux-<arch>` и `...-linux-musl-<arch>`._
 
 ---
 

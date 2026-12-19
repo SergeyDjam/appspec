@@ -638,6 +638,12 @@ impl AppspecMcpServer {
             argv.push("--limit".into());
             argv.push(limit.to_string());
         }
+        if args.installed.unwrap_or(false) {
+            argv.push("--installed".into());
+        }
+        if args.show_installed.unwrap_or(false) {
+            argv.push("--show-installed".into());
+        }
         let out = self
             .run_backend_env(
                 argv,
@@ -2242,6 +2248,8 @@ pub struct RepoSearchArgs {
     pub profile: Option<String>,
     pub from: Option<String>,
     pub limit: Option<usize>,
+    pub installed: Option<bool>,
+    pub show_installed: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

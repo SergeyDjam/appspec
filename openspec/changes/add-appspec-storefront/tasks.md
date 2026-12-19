@@ -72,8 +72,8 @@
 
 ## T7 — CI и публикация
 
-- [x] `.github/workflows/storefront.yml`: build → drift check → Pages deploy (DP-3).
-- [x] `.gitea/workflows/storefront.yml`: зеркало (DP-3).
+- [x] `.github/workflows/ci.yml`: `pages-check` / `pages-build` / `pages` (+ `pages-refresh` по расписанию) — build → drift check → Pages deploy (DP-3).
+- [x] Gitea-зеркало удалено после слияния storefront в основной репозиторий; остаётся GitHub Actions `ci.yml` (DP-3).
 - [x] `--base-url` для project path (DP-2).
 - [x] `docs/site.md`, обновление README/CHANGELOG после слияния (DP-3).
 - [x] Smoke: сборка из `tests/fixtures/site/repo` + `--check` проходят.
@@ -81,8 +81,11 @@
 ## T8 — Опционально
 
 - [x] `--search`: `site.js` ≤ 5 КБ + `search.json`, без JS-фреймворков (NV-5).
-- [ ] Дополнительные языки (LC-1).
-- [ ] RSS/Atom и внешняя тема `--theme`.
+- [x] RSS/Atom ленты для каждой локали + видимая иконка подписки (реализовано в 0.6.39).
+- [ ] Дополнительные языки (LC-1) — сейчас словари только `en`/`ru`.
+- [ ] Внешняя тема `--theme` — поле `theme` в конфиге есть, но рендер его не использует.
+- [ ] Обновление Markdown-описания из `meta.json`/каталога в рантайме (RT-2) —
+      сейчас описание обновляется только пересборкой сайта.
 
 ## T9 — Рантайм, HTTP и IPNS
 
@@ -136,6 +139,17 @@
 - [x] Валидация SVG и placeholder для неизвестных (IC-3).
 - [x] `assets/icons/ATTRIBUTION.txt` (IC-5).
 - [x] Тесты: маппинг, mock-gateway, повторная сборка из кэша без сети.
+
+## Post-merge (0.6.40–0.6.42)
+
+- [x] Встроенные иконки для openshot/yggstack/fluffychat/mages/virt-manager/
+      strawberry/ghidra + атрибуция.
+- [x] Runtime: прокси `[runtime] proxy` / `APPSPEC_IPNS_PROXY`, фильтрация
+      mixed content, обновление карточек и страницы пакета.
+- [x] Pages CI: `pages-check`, запрет fixture-деплоя, `pages-refresh` по
+      расписанию, отключённая заглушка `pages.yml`.
+- [x] Релизные артефакты `appspec-mcp` (glibc и static musl) и `appspec`
+      (static musl) — 0.6.42.
 
 ## Гейты
 

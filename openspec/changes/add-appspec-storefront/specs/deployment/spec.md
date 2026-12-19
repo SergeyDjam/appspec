@@ -28,20 +28,38 @@ Pages (`/appspec/`).
 
 ### Requirement: DP-3 — CI
 
-MUST существовать GitHub Actions workflow со сборкой, drift check и
-публикацией в GitHub Pages, а также зеркало Gitea Actions.
+MUST существовать GitHub Actions workflow `.github/workflows/ci.yml` со
+сборкой, drift check и публикацией в GitHub Pages:
+`pages-check` (PR, fixture, без деплоя), `pages-build`/`pages` (push/dispatch,
+только рабочий источник) и `pages-refresh` (по расписанию, пересборка из
+HTTP/IPNS gateway на сервере). Gitea-зеркало после слияния storefront в
+основной репозиторий не поддерживается.
 
 #### Scenario: публикация из main
 
-- **GIVEN** изменение в main ветке
+- **GIVEN** изменение в main ветке и настроенный `APPSPEC_SITE_SOURCE`
 - **WHEN** срабатывает workflow
-- **THEN** сайт собран, `appspec-site check` прошёл и артефакт задеплоен
+- **THEN** сайт собран, `appspec site check` прошёл и артефакт задеплоен
 
-#### Scenario: PR с устаревшим сайтом
+#### Scenario: PR с fixture
 
-- **GIVEN** PR, меняющий индекс без пересборки сайта
-- **WHEN** срабатывает check job
-- **THEN** job падает с указанием расхождений
+- **GIVEN** pull request
+- **WHEN** срабатывает `pages-check`
+- **THEN** fixture-витрина собрана и `appspec site check` прошёл
+- **AND** artifact не загружается и Pages не деплоится
+
+#### Scenario: fixture-источник в pages-build
+
+- **GIVEN** `APPSPEC_SITE_SOURCE` пуст или указывает на `tests/fixtures/...`
+- **WHEN** срабатывает `pages-build`
+- **THEN** сборка/check выполняются для валидации
+- **AND** `upload-pages-artifact` и job `pages` пропускаются
+
+#### Scenario: обновление по расписанию
+
+- **GIVEN** HTTP-gateway доступен только на сервере (без HTTPS/прокси)
+- **WHEN** срабатывает `pages-refresh` по cron
+- **THEN** статическая витрина пересобирается и деплоится без mixed content
 
 ### Requirement: DP-4 — Sitemap и robots
 
@@ -66,11 +84,14 @@ MUST существовать GitHub Actions workflow со сборкой, drift
 - **THEN** доступны `/` и `/ru/`
 - **AND** sitemap содержит обе группы URL
 
-### Requirement: DP-6 — CORS и `connect-src` для рантайма
+### Requirement: DP-6 — CORS и `connect-src`/`img-src` для рантайма
 
 HTTP-источник MUST отдавать `Access-Control-Allow-Origin` для origin сайта
 (или сайт MUST использовать same-origin gateway); CSP MUST ограничивать
-`connect-src` настроенными источниками.
+`connect-src`/`img-src` настроенными HTTPS-источниками. Для HTTPS-страницы
+HTTP-gateway MUST использоваться только через HTTPS-прокси
+(`[runtime] proxy`/`--runtime-proxy`/`APPSPEC_IPNS_PROXY`), иначе он
+исключается из runtime и CSP (mixed content).
 
 #### Scenario: кросс-доменный HTTP-источник
 
@@ -78,6 +99,20 @@ HTTP-источник MUST отдавать `Access-Control-Allow-Origin` для
 - **WHEN** рантайм запрашивает `index.json`
 - **THEN** источник отвечает с разрешающим CORS-заголовком
 - **AND** CSP содержит `connect-src https://repo.example.org`
+
+#### Scenario: HTTP-gateway через HTTPS-прокси
+
+- **GIVEN** сайт на `https://user.github.io` и `proxy = "https://p.example/?url={url}"`
+- **WHEN** рантайм запрашивает `http://gateway/ipns/name/index.json`
+- **THEN** запрос идёт на `https://p.example/?url=...`
+- **AND** CSP содержит origin прокси, но не `http://gateway`
+
+#### Scenario: HTTP-gateway без прокси
+
+- **GIVEN** HTTPS-сайт и только `http://gateway` в источниках
+- **WHEN** рантайм запускается
+- **THEN** HTTP-источник не попадает в runtime/CSP
+- **AND** рантайм работает от `data/catalog.json`
 
 #### Scenario: запрещённый origin
 

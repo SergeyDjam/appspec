@@ -13,6 +13,7 @@ pub mod gc;
 pub mod http;
 pub mod index_build;
 pub mod inspect;
+pub mod installed;
 pub mod ipfs;
 pub mod layout;
 pub mod meta;

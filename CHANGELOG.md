@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.43] - 2026-12-19
+
+### Added
+
+- **Installed status in `appspec search`.** New `--installed` flag filters
+  repository search results to packages installed in user (`$XDG_DATA_HOME/
+  appspec/installed`) or global (`/var/lib/appspec/installed`) scope, and
+  `--show-installed` annotates normal results with both scopes, version,
+  kind and launcher. JSON output includes an `installed` array when either
+  flag is used. Legacy `<state>/manifest.json` installs are recognized too.
+  MCP `repo_search` exposes the same `installed`/`show_installed` options.
+- **Background bundle launch (`persist = true`).** Generated bundle launchers
+  no longer install an EXIT cleanup trap or wait for the base instance when
+  the base spec has `persist = true`, so the command returns while the bundle
+  keeps running. `appspec stop <bundle.appspec>` now stops all instances with
+  the bundle name prefix (previously it rejected bundles).
+- **Arguments after `--` for `appspec run`.** `appspec run <spec-or-package>
+  -- <args…>` forwards arguments to the executed application: CLI-mode
+  `runtime.command`, instance-mode `runtime.entry` via `sh -s -- "$@"`,
+  installed launchers, and bundle base `entry` through the generated
+  launcher. `appspec run ./appspec-cli.appspec -- --version` and
+  `appspec run appspec-cli -- ps` now work.
+
 ## [0.6.42] - 2026-12-18
 
 ### Added

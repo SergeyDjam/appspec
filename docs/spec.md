@@ -88,7 +88,8 @@
 | template | string | по mode | Имя launcher-шаблона |
 | template_file, template_dir | — | — | Явный путь / каталог |
 | mode | string | instance | instance или cli |
-| command | path | — | Команда для CLI-режима |
+| entry | string | — | Команда запуска; `"$@"` получает аргументы после `appspec run … --` |
+| command | path | — | Команда для CLI-режима; аргументы после `--` добавляются к ней |
 | workdir | path | /config/home | --pwd для apptainer exec |
 | persist | bool | false | Если true — instance остаётся после выхода |
 | state_dirs | [string] | [] | Подкаталоги в CONFIG_DIR, создаются на хосте |

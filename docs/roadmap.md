@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2026-12-14**, appspec **0.6.40**.
+Актуально на **2026-12-19**, appspec **0.6.43**.
 
 Приоритеты:
 
@@ -46,6 +46,10 @@
   сохраняет SSG-иконки и обновляет страницу пакета.
 - 0.6.42: релизные артефакты `appspec-mcp` для glibc и статические
   musl-сборки `appspec`/`appspec-mcp` на базе Alpine для x86_64 и aarch64.
+- 0.6.43: `appspec search --installed` / `--show-installed` — показ
+  установленных пакетов в user и global scope (JSON + MCP); фоновый запуск
+  bundle (`persist = true`) больше не ставит cleanup-trap, а
+  `appspec stop <bundle-spec>` останавливает instance'ы bundle.
 
 ## Осталось из прежнего плана
 
@@ -79,9 +83,11 @@
 
 ### P3. MCP и гигиена
 
-- MCP: MCP Tasks extension, локализация промптов (`T7.5`), перевод
-  write-операций на библиотечный API (`T7.1c`).
-- Storefront: T8 — дополнительные языки и внешняя тема `--theme`.
+- MCP: MCP Tasks extension (`T7.2b`), перевод write-операций на библиотечный
+  API (`T7.1c`), метрики/tracing (`T7.3b`), локализация промптов (`T7.5`).
+- Storefront: T8 — дополнительные языки и внешняя тема `--theme`
+  (RSS/Atom уже реализованы в 0.6.39); обновление полного Markdown-описания
+  из `meta.json`/каталога в рантайме (`RT-2`) — сейчас только пересборкой.
 - Обновить `docs/repo.md` (устаревшие «76 тестов», «HTTP only»).
 - Обновить/архивировать `SUMMARY_AND_ROADMAP.md`, `appspec-latest-files.tar.gz`.
 - CI: mock-smoke и nightly `--full` с apptainer/buildah.

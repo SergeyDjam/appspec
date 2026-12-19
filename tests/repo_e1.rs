@@ -397,6 +397,62 @@ fn ls_and_search_find_package() {
 }
 
 #[test]
+fn search_installed_marks_and_filters_user_scope() {
+    let f = Fixture::new("demo", "0.0.1", "amd64");
+    let root = f.root.to_str().unwrap();
+    f.cmd()
+        .args(["repo", "add", "--root", root, f.sif.to_str().unwrap()])
+        .assert()
+        .success();
+
+    let home = TempDir::new().unwrap();
+    let reg = home.path().join("appspec/installed");
+    fs::create_dir_all(&reg).unwrap();
+    fs::write(
+        reg.join("demo.json"),
+        r#"{"name":"demo","kind":"sif","version":"0.0.1-1","launcher":"/tmp/demo","installed_at":"2026-01-01T00:00:00Z"}"#,
+    )
+    .unwrap();
+
+    // --installed фильтрует и показывает scope/версию.
+    let out = f
+        .cmd()
+        .env("XDG_DATA_HOME", home.path())
+        .args(["search", "--installed", "--json", "--root", root])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 1);
+    assert_eq!(v[0]["name"], "demo");
+    assert_eq!(v[0]["installed"][0]["scope"], "user");
+    assert_eq!(v[0]["installed"][0]["version"], "0.0.1-1");
+
+    // --show-installed аннотирует обычный поиск, не фильтруя.
+    f.cmd()
+        .env("XDG_DATA_HOME", home.path())
+        .args(["search", "demo", "--show-installed", "--root", root])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("installed: user 0.0.1-1 (sif)"));
+
+    // Без флагов installed в JSON не попадает.
+    let out = f
+        .cmd()
+        .env("XDG_DATA_HOME", home.path())
+        .args(["search", "demo", "--json", "--root", root])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert!(v[0].get("installed").is_none());
+}
+
+#[test]
 fn check_reports_ok_for_healthy_repo() {
     let f = Fixture::new("demo", "0.0.1", "amd64");
     let root = f.root.to_str().unwrap();
