@@ -7,6 +7,8 @@
 //! This is intentionally a thin wrapper: the same source modules are compiled
 //! into the library, so behavior stays identical to the binary.
 
+extern crate self as appspec;
+
 pub mod bundle;
 pub mod cache;
 pub mod icons;

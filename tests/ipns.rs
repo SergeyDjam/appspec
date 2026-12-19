@@ -99,6 +99,9 @@ esac
 
     fn set_env(&self) {
         std::env::set_var("APPSPEC_IPFS", &self.bin);
+        std::env::set_var("APPSPEC_IPNS_CACHE_TTL", "0");
+        std::env::remove_var("APPSPEC_IPNS_GATEWAY");
+        std::env::remove_var("APPSPEC_IPNS_TIMEOUT");
         std::env::set_var("MOCK_IPFS_LOG", &self.log);
         // Reset mock state — env process-global, Mutex сериализует только
         // выполнение. Без сброса MOCK_IPFS_FAIL / MOCK_IPFS_CID /
@@ -698,4 +701,120 @@ fn pull_ipns_succeeds_with_mock() {
     assert!(repo::util::blob_path(&sink_root, &sha).is_file());
     let log = mock.read_log();
     assert!(log.contains("name resolve k51test"));
+}
+
+#[test]
+fn resolve_cache_and_trace() {
+    let _g = lock_env();
+    let mock = IpfsMock::new();
+    mock.set_env();
+    std::env::set_var("MOCK_IPFS_CID", "bafkreicached");
+    let cache = TempDir::new().unwrap();
+
+    appspec()
+        .env("APPSPEC_IPNS_CACHE_TTL", "60")
+        .env("APPSPEC_IPNS_CACHE_DIR", cache.path())
+        .args(["repo", "resolve", "k51cached"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("bafkreicached"));
+
+    appspec()
+        .env("APPSPEC_IPNS_CACHE_TTL", "60")
+        .env("APPSPEC_IPNS_CACHE_DIR", cache.path())
+        .args(["repo", "resolve", "--trace", "k51cached"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("bafkreicached"))
+        .stderr(predicate::str::contains("cache: hit"));
+
+    let log = mock.read_log();
+    assert_eq!(
+        log.matches("name resolve k51cached").count(),
+        1,
+        "second resolve must use cache:\n{log}"
+    );
+}
+
+fn start_ipns_gateway(
+    index: &[u8],
+    cid: &str,
+) -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let index = index.to_vec();
+    let cid = cid.to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            if flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0u8; 4096];
+            let Ok(n) = stream.read(&mut buf) else {
+                continue;
+            };
+            if n == 0 {
+                continue;
+            }
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split_whitespace().nth(1).unwrap_or("/");
+            let body: Vec<u8> = if path.starts_with("/api/v0/name/resolve") {
+                format!("{{\"Path\":\"/ipfs/{cid}\"}}").into_bytes()
+            } else if path == format!("/ipfs/{cid}") || path == "/ipns/k51gw/index.json" {
+                index.clone()
+            } else {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                continue;
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        }
+    });
+    (format!("http://{addr}"), stop)
+}
+
+#[test]
+fn resolve_and_ls_via_http_gateway_without_ipfs() {
+    let _g = lock_env();
+    let index = serde_json::json!({
+        "schema": 1, "repo": "test/gw", "updated": "2026-11-14T00:00:00Z",
+        "generator": "appspec test", "signature": "",
+        "packages": {"demo": {"summary": "gw", "versions": {}}}
+    });
+    let index_bytes = serde_json::to_vec(&index).unwrap();
+    let (gateway, stop) = start_ipns_gateway(&index_bytes, "bafkreigwidx");
+
+    appspec()
+        .env("APPSPEC_IPFS", "/nonexistent/ipfs-for-test")
+        .env("APPSPEC_IPNS_GATEWAY", &gateway)
+        .env("APPSPEC_IPNS_CACHE_TTL", "0")
+        .args(["repo", "resolve", "--trace", "k51gw"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("bafkreigwidx"))
+        .stderr(predicate::str::contains("gateway"));
+
+    appspec()
+        .env("APPSPEC_IPFS", "/nonexistent/ipfs-for-test")
+        .env("APPSPEC_IPNS_GATEWAY", &gateway)
+        .env("APPSPEC_IPNS_CACHE_TTL", "0")
+        .args(["repo", "ls", "--repo", "ipns://k51gw"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("demo"));
+
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = std::net::TcpStream::connect(gateway.trim_start_matches("http://"));
 }

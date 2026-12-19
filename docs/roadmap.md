@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2026-12-19**, appspec **0.6.44**.
+Актуально на **2026-12-19**, appspec **0.6.45**.
 
 Приоритеты:
 
@@ -53,6 +53,9 @@
   `appspec run … -- <args>` передаёт аргументы приложению.
 - 0.6.44: `repo show` работает через `ipns://`/`ipfs://`, включая `--sif`
   и `--spec`; IPFS/IPNS-задачи объединены в отдельную группу в roadmap.
+- 0.6.45: IPNS cache/negative cache, `APPSPEC_IPNS_TIMEOUT`, fallback на
+  `APPSPEC_IPNS_GATEWAY` (`/api/v0/name/resolve`, `/ipfs`, `/ipns`) для
+  resolve/read/pull/show без локального `ipfs`, `repo resolve --trace`.
 
 ## Осталось из прежнего плана
 
@@ -107,22 +110,23 @@
   `--repo ipns://NAME` и `--repo ipfs://CID`.
 - `repo show --spec` / `--sif` через `ipfs_cid` версии (SIF-лейблы или
   bundle-blob).
+- IPNS: кэш resolved CID + negative cache, `APPSPEC_IPNS_TIMEOUT`,
+  fallback на `APPSPEC_IPNS_GATEWAY` (`/api/v0/name/resolve`, `/ipfs/<cid>`,
+  `/ipns/<name>/index.json`) для `resolve`/read/pull/show без локального
+  `ipfs`, `repo resolve --trace`.
 - Site: список IPNS-gateway с fallback, mixed-content/прокси, `pages-refresh`
   по расписанию.
 
 ### Осталось (в порядке приоритета)
 
-1. **IPNS latency и федерация**
-   - кэш resolved CID (TTL + negative cache), общий timeout;
-   - fallback на HTTP IPNS gateway для read/pull, если локальный `ipfs`
-     недоступен/тормозит;
-   - несколько IPNS-источников и федерация индексов;
-   - диагностика `repo resolve --trace`.
-2. **Repo через IPFS/HTTP gateway**
-   - `--ipns-gateway` / `APPSPEC_IPNS_GATEWAY` для `pull`/`ls`/`search`/`show`/`verify`
-     без `ipfs` binary;
-   - `repo show` берёт `meta.json` из directory CID, если репозиторий
-     опубликован деревом; иначе синтезирует метаданные из индекса.
+1. **Федерация индексов**
+   - несколько IPNS/HTTP-источников для read-команд (`ls`/`search`/`show`/
+     `verify`) и профилей, а не только fallback-цепочка в `pull`;
+   - выбор/слияние версий между федеративными индексами, диагностика
+     конфликтов и источник каждой версии.
+2. **Repo через IPFS/HTTP gateway: directory CID**
+   - `repo show` берёт настоящий `meta.json` из directory CID, если
+     репозиторий опубликован деревом; fallback на синтез из индекса уже есть.
 3. **Встроенный IPFS** (см. ниже).
 4. **Legacy `source.ipfs`** — удалить в v2 с миграцией на `source.ipns`/`url`.
 5. **Overlay underlay** — Yggdrasil/Mycelium как транспорт для Bitswap (см.

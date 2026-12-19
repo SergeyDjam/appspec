@@ -53,7 +53,7 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
             bail!("GET {url}: redirect loop at {current}");
         }
         seen.push(current.clone());
-        let (status, headers, mut body) = request_once(&current)?;
+        let (status, headers, mut body) = request_once(&current, "GET")?;
 
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             let loc = headers
@@ -103,7 +103,28 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
 
 type RawResponse = (u16, Vec<(String, String)>, Vec<u8>);
 
-fn request_once(url: &str) -> Result<RawResponse> {
+/// `POST` без тела (например, Kubo API `/api/v0/name/resolve`).
+pub fn post(url: &str) -> Result<Option<Vec<u8>>> {
+    let (status, _headers, body) = request_once(url, "POST")?;
+    if status == 404 {
+        return Ok(None);
+    }
+    if status != 200 {
+        let text = String::from_utf8_lossy(&body);
+        let snippet = body_snippet(&text);
+        bail!(
+            "POST {url}: HTTP {status}{}",
+            if snippet.is_empty() {
+                String::new()
+            } else {
+                format!(": {snippet}")
+            }
+        );
+    }
+    Ok(Some(body))
+}
+
+fn request_once(url: &str, method: &str) -> Result<RawResponse> {
     let (host, port, path, tls) = parse_url(url)?;
     let mut stream = connect(&host, port, tls)?;
 
@@ -113,7 +134,8 @@ fn request_once(url: &str) -> Result<RawResponse> {
         format!("{host}:{port}")
     };
     let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: appspec-site/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: appspec-site/0.1\r\nAccept: */*\r\n{}Connection: close\r\n\r\n",
+        if method == "POST" { "Content-Length: 0\r\n" } else { "" }
     );
     stream
         .write_all(req.as_bytes())

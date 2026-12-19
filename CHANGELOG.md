@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.45] - 2026-12-19
+
+### Changed
+
+- **IPNS resolution cache, timeouts and HTTP gateway fallback.**
+  `name_resolve` now caches resolved CIDs (`APPSPEC_IPNS_CACHE_TTL`, default
+  60s; negative cache `APPSPEC_IPNS_NEGATIVE_TTL`, default 10s), respects
+  `APPSPEC_IPNS_TIMEOUT` (default 30s), and falls back to
+  `APPSPEC_IPNS_GATEWAY`/`APPSPEC_IPFS_GATEWAY` gateways for
+  `/api/v0/name/resolve` and `/ipfs`/`/ipns` content. `repo ls/search/show/
+  verify`, `repo pull --from ipns://` and `ipfs://` can now work without a
+  local `ipfs` binary when gateways are configured. `repo resolve` gained
+  `--trace` showing cache/local/gateway attempts and `--timeout-secs` now
+  defaults to `APPSPEC_IPNS_TIMEOUT`.
+
 ## [0.6.44] - 2026-12-19
 
 ### Added

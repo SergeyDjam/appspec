@@ -495,11 +495,23 @@ appspec repo publish --ipns
 ipns_key = "appspec-corp"
 ~~~
 
-`pull --from ipns://<name>` идёт **только через IPFS**:
-1. `ipfs name resolve` → index CID;
-2. `ipfs cat` индекса → проверка подписи;
-3. `ipfs cat <ipfs_cid>` для SIF → проверка `sif_sha256`;
-4. запись в локальный репозиторий (`--root`, приёмник).
+`pull --from ipns://<name>`, read-команды (`ls`, `search`, `verify`, `show`)
+и `repo resolve` используют цепочку:
+
+1. кэш resolved CID (`APPSPEC_IPNS_CACHE_TTL`, по умолчанию 60с; `0` отключает
+   кэш вместе с negative cache);
+2. локальный `ipfs name resolve` / `ipfs cat` (таймаут `APPSPEC_IPNS_TIMEOUT`,
+   по умолчанию 30с; negative cache `APPSPEC_IPNS_NEGATIVE_TTL`, 10с);
+3. HTTP IPNS/ipfs gateways из `APPSPEC_IPNS_GATEWAY` (список через запятую):
+   `/api/v0/name/resolve?arg=<name>` (POST/GET), затем `/ipfs/<cid>` и
+   `/ipns/<name>/index.json` / `/ipns/<name>`;
+4. проверка подписи индекса, затем `ipfs_cid` → SIF/манифест, проверка
+   `sif_sha256` и запись в локальный репозиторий (`--root`).
+
+`appspec repo resolve --trace <name>` печатает в stderr источник CID
+(`cache`, `local ipfs`, `gateway …`) и ошибки неудачных попыток; `--timeout-secs`
+переопределяет таймаут. Каталог кэша: `APPSPEC_IPNS_CACHE_DIR` или
+`$XDG_CACHE_HOME/appspec/ipns`.
 
 **Read-команды** (`ls`, `search`, `verify`, `show`) поддерживают `--root
 ipns://NAME` и `--root ipfs://CID`. `show` строит метаданные из `index.json`;

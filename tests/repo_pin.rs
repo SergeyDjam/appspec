@@ -106,6 +106,9 @@ esac
 
     fn set_env(&self) {
         std::env::set_var("APPSPEC_IPFS", &self.bin);
+        std::env::set_var("APPSPEC_IPNS_CACHE_TTL", "0");
+        std::env::remove_var("APPSPEC_IPNS_GATEWAY");
+        std::env::remove_var("APPSPEC_IPNS_TIMEOUT");
         std::env::set_var("MOCK_IPFS_LOG", &self.log);
         std::env::set_var("MOCK_IPFS_CAT_DIR", &self.cat_dir);
         for k in [
