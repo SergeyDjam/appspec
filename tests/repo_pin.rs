@@ -376,13 +376,78 @@ fn repo_search_via_ipns() {
 }
 
 #[test]
-fn repo_show_via_ipns_fails_with_hint() {
+fn repo_show_via_ipns_uses_index() {
+    let _g = lock_env();
+    let mock = IpfsMock::new();
+    mock.set_env();
+    std::env::set_var("MOCK_IPFS_INDEX_CID", "bafkreiidxshow");
+    mock.place_cat("bafkreiidxshow", &build_index_json());
+
     appspec()
-        .args(["repo", "show", "demo:0.0.1-1", "--repo", "ipns://k51t"])
+        .args([
+            "repo",
+            "show",
+            "demo:0.0.1-1",
+            "--repo",
+            "ipns://k51t",
+            "--json",
+        ])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("not supported in v1"))
-        .stderr(predicate::str::contains("appspec repo pull"));
+        .success()
+        .stdout(predicate::str::contains("\"name\": \"demo\""))
+        .stdout(predicate::str::contains("\"summary\": \"demo summary\""))
+        .stdout(predicate::str::contains("\"version\": \"0.0.1\""));
+}
+
+#[test]
+fn repo_show_via_ipfs_sif_fetches_by_ipfs_cid() {
+    let _g = lock_env();
+    let mock = IpfsMock::new();
+    mock.set_env();
+    let sif = b"fake-sif-bytes";
+    let sha = sha256_hex(sif);
+    let idx = serde_json::json!({
+        "schema": 1, "repo": "test/read", "updated": "2026-11-14T00:00:00Z",
+        "generator": "appspec test", "signature": "",
+        "packages": {
+            "demo": {
+                "summary": "demo summary",
+                "versions": {
+                    "0.0.1-1": {
+                        "epoch": 0, "version": "0.0.1", "release": "1",
+                        "arch": "amd64", "sif_sha256": sha, "sif_size": sif.len(),
+                        "spec_sha256": "00", "spec_size": 1,
+                        "built_at": "2026-11-14T00:00:00Z", "generator": "appspec test",
+                        "tags": [], "requires": [], "provides": [],
+                        "ipfs_cid": "bafkreisif"
+                    }
+                }
+            }
+        }
+    });
+    mock.place_cat(
+        "bafkreiidxshow2",
+        serde_json::to_string(&idx).unwrap().as_bytes(),
+    );
+    mock.place_cat("bafkreisif", sif);
+
+    let tmp = TempDir::new().unwrap();
+    let out = tmp.path().join("demo.sif");
+    appspec()
+        .args([
+            "repo",
+            "show",
+            "demo:0.0.1-1",
+            "--repo",
+            "ipfs://bafkreiidxshow2",
+            "--sif",
+            out.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert_eq!(fs::read(&out).unwrap(), sif);
+    let log = mock.read_log();
+    assert!(log.contains("cat bafkreisif"), "log:\n{log}");
 }
 
 #[test]
@@ -620,4 +685,72 @@ fn repo_pin_progress_lines_are_ordered() {
         })
         .collect();
     assert_eq!(nums, (1..=8).collect::<Vec<_>>(), "stderr:\n{stderr}");
+}
+
+#[test]
+fn repo_show_via_ipfs_spec_extracts_sif_label() {
+    use base64::Engine as _;
+    use std::os::unix::fs::PermissionsExt;
+    let _g = lock_env();
+    let mock = IpfsMock::new();
+    mock.set_env();
+    let spec = "[package]\nname = \"demo\"\nversion = \"0.0.1\"\n";
+    let spec_sha = sha256_hex(spec.as_bytes());
+    let labels = serde_json::json!({
+        "data": {"attributes": {"labels": {
+            "org.appspec.spec.content.base64": base64::engine::general_purpose::STANDARD.encode(spec.as_bytes())
+        }}}
+    });
+    let tmp = TempDir::new().unwrap();
+    let mock_apptainer = tmp.path().join("apptainer");
+    let labels_path = tmp.path().join("labels.json");
+    fs::write(&labels_path, serde_json::to_vec(&labels).unwrap()).unwrap();
+    fs::write(
+        &mock_apptainer,
+        format!("#!/bin/sh\ncat {}\n", labels_path.display()),
+    )
+    .unwrap();
+    let mut perm = fs::metadata(&mock_apptainer).unwrap().permissions();
+    perm.set_mode(0o755);
+    fs::set_permissions(&mock_apptainer, perm).unwrap();
+
+    let idx = serde_json::json!({
+        "schema": 1, "repo": "test/read", "updated": "2026-11-14T00:00:00Z",
+        "generator": "appspec test", "signature": "",
+        "packages": {
+            "demo": {
+                "summary": "demo",
+                "versions": {
+                    "0.0.1-1": {
+                        "epoch": 0, "version": "0.0.1", "release": "1",
+                        "arch": "amd64", "sif_sha256": "00", "sif_size": 1,
+                        "spec_sha256": spec_sha, "spec_size": spec.len(),
+                        "built_at": "2026-11-14T00:00:00Z", "generator": "appspec test",
+                        "tags": [], "requires": [], "provides": [],
+                        "ipfs_cid": "bafkreisif2"
+                    }
+                }
+            }
+        }
+    });
+    mock.place_cat(
+        "bafkreiidxspec",
+        serde_json::to_string(&idx).unwrap().as_bytes(),
+    );
+    mock.place_cat("bafkreisif2", b"fake-sif");
+
+    std::env::set_var("APPSPEC_APPTAINER", &mock_apptainer);
+    let assert = appspec()
+        .args([
+            "repo",
+            "show",
+            "demo:0.0.1-1",
+            "--repo",
+            "ipfs://bafkreiidxspec",
+            "--spec",
+        ])
+        .assert()
+        .success();
+    std::env::remove_var("APPSPEC_APPTAINER");
+    assert.stdout(predicate::str::contains("name = \"demo\""));
 }

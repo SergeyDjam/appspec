@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2026-12-19**, appspec **0.6.43**.
+Актуально на **2026-12-19**, appspec **0.6.44**.
 
 Приоритеты:
 
@@ -49,7 +49,10 @@
 - 0.6.43: `appspec search --installed` / `--show-installed` — показ
   установленных пакетов в user и global scope (JSON + MCP); фоновый запуск
   bundle (`persist = true`) больше не ставит cleanup-trap, а
-  `appspec stop <bundle-spec>` останавливает instance'ы bundle.
+  `appspec stop <bundle-spec>` останавливает instance'ы bundle;
+  `appspec run … -- <args>` передаёт аргументы приложению.
+- 0.6.44: `repo show` работает через `ipns://`/`ipfs://`, включая `--sif`
+  и `--spec`; IPFS/IPNS-задачи объединены в отдельную группу в roadmap.
 
 ## Осталось из прежнего плана
 
@@ -59,7 +62,6 @@
 - `appspec bundle build` alias → `appspec build`.
 - `repo search` alias → `appspec search`.
 - `--no-pin` (no-op), `--token`, `--server-config` — ошибка/удаление.
-- `source.ipfs` — удалить в v2.
 - Migration-раздел в README/CHANGELOG.
 
 ### P1. Repo transport
@@ -72,10 +74,8 @@
 - layout v2 (`versions[ver][arch]`), `repo migrate --to-layout 2`.
 - `token = "keyring:…"`, `proxy`, mTLS `client_ca`.
 
-### P2. Repo/IPFS/сборка
+### P2. Repo/сборка
 
-- `repo show` через `ipns://`/`ipfs://`.
-- IPNS latency и федерация.
 - Реальная проверка `template = "electron"` на хосте с buildah/apptainer.
 - Уменьшение зависимости GUI-шаблонов от magicpak.
 - Опция `fakeroot` в спеке.
@@ -93,6 +93,77 @@
 - CI: mock-smoke и nightly `--full` с apptainer/buildah.
 
 ---
+
+## IPFS / IPNS
+
+Единая группа задач по IPFS/IPNS (вместо разрозненных пунктов в P1/P2/новых
+направлениях).
+
+### Сделано
+
+- `repo publish --ipns` / `--pin-all`, `repo pin`, `pull --from ipns://…|ipfs://…`,
+  `install --from ipns://…`.
+- Read-команды `repo ls` / `search` / `verify` / `show` через
+  `--repo ipns://NAME` и `--repo ipfs://CID`.
+- `repo show --spec` / `--sif` через `ipfs_cid` версии (SIF-лейблы или
+  bundle-blob).
+- Site: список IPNS-gateway с fallback, mixed-content/прокси, `pages-refresh`
+  по расписанию.
+
+### Осталось (в порядке приоритета)
+
+1. **IPNS latency и федерация**
+   - кэш resolved CID (TTL + negative cache), общий timeout;
+   - fallback на HTTP IPNS gateway для read/pull, если локальный `ipfs`
+     недоступен/тормозит;
+   - несколько IPNS-источников и федерация индексов;
+   - диагностика `repo resolve --trace`.
+2. **Repo через IPFS/HTTP gateway**
+   - `--ipns-gateway` / `APPSPEC_IPNS_GATEWAY` для `pull`/`ls`/`search`/`show`/`verify`
+     без `ipfs` binary;
+   - `repo show` берёт `meta.json` из directory CID, если репозиторий
+     опубликован деревом; иначе синтезирует метаданные из индекса.
+3. **Встроенный IPFS** (см. ниже).
+4. **Legacy `source.ipfs`** — удалить в v2 с миграцией на `source.ipns`/`url`.
+5. **Overlay underlay** — Yggdrasil/Mycelium как транспорт для Bitswap (см.
+   раздел Overlay-сети).
+
+### Встроенный IPFS
+
+**Цель:** `appspec repo publish --ipns --pin-all` и `pull` работают без
+внешнего `ipfs` binary и без запущенного kubo.
+
+Два варианта, выбрать после spike:
+
+- **A. In-process Rust IPFS**
+  - blockstore + CIDv1 (raw/dag-pb, sha2-256), pin/gc, CAR import/export;
+  - HTTP gateway (read-only) и локальный API;
+  - IPNS key gen/publish/resolve;
+  - Bitswap/DHT/provider — опционально, по умолчанию private/offline.
+- **B. Embedded kubo sidecar**
+  - appspec управляет приватным kubo-процессом (Unix socket, отдельный repo,
+    auto-start/stop), бинарь поставляется отдельно/пакетом;
+  - проще для 100% совместимости, но не «in-process».
+
+План:
+
+1. **Spike** (1–2 дня): оценить `rust-ipfs`/`iroh`/`libp2p` на совместимость
+   CID/IPNS; зафиксировать решение.
+2. **Абстракция backend:** `IpfsBackend` trait (`add`, `cat`, `pin`, `gc`,
+   `name publish/resolve`, `id`); текущий CLI kubo — первый backend.
+3. **Embedded offline:** blockstore, pin, CAR, gateway, IPNS keys.
+4. **Networking:** Bitswap/DHT/provider, allowlist, opt-in.
+5. **Интеграция:** `[ipfs] backend = "external" | "embedded"`,
+   `publish --ipns --pin-all` без `ipfs` в PATH.
+6. **Безопасность:** gateway только loopback/Unix socket, отдельный repo,
+   запрет публичного API по умолчанию.
+
+Критерии:
+
+- тест: publish → IPNS resolve → pull на встроенном backend без kubo;
+- CID совместим с kubo для SIF/index;
+- `appspec cache`/`repo gc` не удаляют pinned;
+- миграция external → embedded через CAR.
 
 ## Новые направления
 
@@ -200,44 +271,7 @@ appspec top                     # alias/краткий режим
 - нет root-требований;
 - метрики не раскрывают секреты/токены.
 
-### 3. Встроенный IPFS
-
-**Цель:** `appspec repo publish --ipns --pin-all` и `pull` работают без
-внешнего `ipfs` binary и без запущенного kubo.
-
-Два варианта, выбрать после spike:
-
-- **A. In-process Rust IPFS**
-  - blockstore + CIDv1 (raw/dag-pb, sha2-256), pin/gc, CAR import/export;
-  - HTTP gateway (read-only) и локальный API;
-  - IPNS key gen/publish/resolve;
-  - Bitswap/DHT/provider — опционально, по умолчанию private/offline.
-- **B. Embedded kubo sidecar**
-  - appspec управляет приватным kubo-процессом (Unix socket, отдельный repo,
-    auto-start/stop), бинарь поставляется отдельно/пакетом;
-  - проще для 100% совместимости, но не «in-process».
-
-План:
-
-1. **Spike** (1–2 дня): оценить `rust-ipfs`/`iroh`/`libp2p` на совместимость
-   CID/IPNS; зафиксировать решение.
-2. **Абстракция backend:** `IpfsBackend` trait (`add`, `cat`, `pin`, `gc`,
-   `name publish/resolve`, `id`); текущий CLI kubo — первый backend.
-3. **Embedded offline:** blockstore, pin, CAR, gateway, IPNS keys.
-4. **Networking:** Bitswap/DHT/provider, allowlist, opt-in.
-5. **Интеграция:** `[ipfs] backend = "external" | "embedded"`,
-   `publish --ipns --pin-all` без `ipfs` в PATH.
-6. **Безопасность:** gateway только loopback/Unix socket, отдельный repo,
-   запрет публичного API по умолчанию.
-
-Критерии:
-
-- тест: publish → IPNS resolve → pull на встроенном backend без kubo;
-- CID совместим с kubo для SIF/index;
-- `appspec cache`/`repo gc` не удаляют pinned;
-- миграция external → embedded через CAR.
-
-### 4. Изоляция сети
+### 3. Изоляция сети
 
 **Цель:** приложение/компонент не видит host network по умолчанию там, где
 это требуется, и не может ходить в произвольные адреса.
@@ -290,7 +324,7 @@ mode = "isolated"
 - bundle-компоненты видят только разрешённые сокеты;
 - тесты на отсутствие утечки host network.
 
-### 5. Overlay-сети: Yggdrasil, Mycelium, I2P, Onion
+### 4. Overlay-сети: Yggdrasil, Mycelium, I2P, Onion
 
 **Цель:** repo и приложения могут публиковаться и потребляться через
 децентрализованные/анонимные сети без изменения модели подписи и доверия.

@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.44] - 2026-12-19
+
+### Added
+
+- **`repo show` over `ipns://` / `ipfs://`.** Reads the index and synthesizes
+  metadata (package summary/license/vendor + version facts). `--sif` fetches
+  the SIF by `ipfs_cid` (with sha256 verification), `--spec` extracts the
+  spec from SIF labels for SIF packages or reads the bundle blob for bundles.
+  No `ipfs_cid` only blocks `--sif`/`--spec`, not `--json`/plain show.
+
+### Changed
+
+- **IPFS/IPNS tasks consolidated** into a single `IPFS / IPNS` section in
+  `docs/roadmap.md` (repo/IPNS transport, embedded IPFS, gateway fallback,
+  legacy `source.ipfs` removal).
+
 ## [0.6.43] - 2026-12-19
 
 ### Added

@@ -985,18 +985,7 @@ pub fn show(a: ShowArgs) -> Result<i32> {
         return show_http(&origin, &pkg, &ver, &a);
     }
     if origin.starts_with("ipns://") || origin.starts_with("ipfs://") {
-        bail!(
-            "`repo show` from ipfs:// or ipns:// is not supported in v1.\n\
-             The index is a single file, not a directory tree; per-package\n\
-             meta.json / spec.appspec are not addressable.\n\
-             Use one of:\n  \
-             appspec repo pull <name>:<ver> --from {} --root <local-dir>\n  \
-             appspec repo ls     --repo {}\n  \
-             appspec repo search --repo {}",
-            origin,
-            origin,
-            origin
-        );
+        return show_ipfs(&origin, &pkg, &ver, &a);
     }
 
     let root = layout::RepoRoot::open(Path::new(&origin))?;
@@ -1039,6 +1028,158 @@ pub fn show(a: ShowArgs) -> Result<i32> {
         return Ok(0);
     }
     print_meta_fields(&m);
+    Ok(0)
+}
+
+fn ipfs_cid_for<'a>(v: &'a meta::IndexVersion, pkg: &str, ver: &str) -> Result<&'a str> {
+    v.ipfs_cid
+        .as_deref()
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| {
+            anyhow!(
+                "no ipfs_cid for {}:{} in index (run `appspec repo pin` or publish with --pin-all)",
+                pkg,
+                ver
+            )
+        })
+}
+
+fn spec_from_sif_bytes(bytes: &[u8], cid: &str) -> Result<String> {
+    use base64::Engine as _;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!("appspec-show-{}-{nanos}.sif", std::process::id()));
+    std::fs::write(&tmp, bytes)
+        .with_context(|| format!("writing temporary SIF {}", tmp.display()))?;
+    let labels = super::inspect::inspect(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let labels = labels.with_context(|| format!("inspecting {} (via ipfs {}", cid, cid))?;
+    let b64 = labels.require("org.appspec.spec.content.base64")?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .context("decoding org.appspec.spec.content.base64")?;
+    String::from_utf8(raw).context("spec label is not UTF-8")
+}
+
+fn show_ipfs(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
+    let index = read_index_from(origin)?;
+    let p = index
+        .packages
+        .get(pkg)
+        .ok_or_else(|| anyhow!("not found: {}:{}", pkg, ver))?;
+    let v = p
+        .versions
+        .get(ver)
+        .ok_or_else(|| anyhow!("not found: {}:{}", pkg, ver))?;
+
+    if let Some(out) = &a.sif {
+        if v.kind == meta::PackageKind::Bundle {
+            bail!(
+                "{}:{} is a bundle; `--sif` is only for SIF packages (use `--spec`)",
+                pkg,
+                ver
+            );
+        }
+        let cid = ipfs_cid_for(v, pkg, ver)?;
+        let bytes = super::ipfs::cat(cid)
+            .with_context(|| format!("ipfs cat {} (sif for {}:{})", cid, pkg, ver))?;
+        if !a.no_verify {
+            let actual = util::sha256_hex(&bytes);
+            if actual != v.sif_sha256 {
+                bail!(
+                    "blob {} sha256 mismatch: expected {}, got {}",
+                    cid,
+                    v.sif_sha256,
+                    actual
+                );
+            }
+        }
+        std::fs::write(out, &bytes).with_context(|| format!("writing {}", out.display()))?;
+        println!("wrote {}", out.display());
+        return Ok(0);
+    }
+
+    if a.spec {
+        if v.kind == meta::PackageKind::Bundle {
+            let cid = ipfs_cid_for(v, pkg, ver)?;
+            let bytes = super::ipfs::cat(cid)
+                .with_context(|| format!("ipfs cat {} (bundle spec for {}:{})", cid, pkg, ver))?;
+            if !a.no_verify {
+                let actual = util::sha256_hex(&bytes);
+                if actual != v.spec_sha256 {
+                    bail!(
+                        "bundle spec {} sha256 mismatch: expected {}, got {}",
+                        cid,
+                        v.spec_sha256,
+                        actual
+                    );
+                }
+            }
+            let text = String::from_utf8(bytes).context("bundle spec is not UTF-8")?;
+            print!("{}", text);
+            return Ok(0);
+        }
+        let cid = ipfs_cid_for(v, pkg, ver)?;
+        let bytes = super::ipfs::cat(cid)
+            .with_context(|| format!("ipfs cat {} (sif for {}:{})", cid, pkg, ver))?;
+        let spec = spec_from_sif_bytes(&bytes, cid)?;
+        if !a.no_verify {
+            let actual = util::sha256_hex(spec.as_bytes());
+            if actual != v.spec_sha256 {
+                bail!(
+                    "spec sha256 mismatch for {}:{}: expected {}, got {}",
+                    pkg,
+                    ver,
+                    v.spec_sha256,
+                    actual
+                );
+            }
+        }
+        print!("{}", spec);
+        return Ok(0);
+    }
+
+    let m = meta::MetaV1 {
+        schema: 1,
+        kind: v.kind,
+        name: pkg.to_string(),
+        version: v.version.clone(),
+        release: v.release.clone(),
+        epoch: v.epoch,
+        arch: v.arch.clone(),
+        summary: p.summary.clone(),
+        license: p.license.clone(),
+        url: p.url.clone(),
+        vendor: p.vendor.clone(),
+        sif_sha256: v.sif_sha256.clone(),
+        sif_size: v.sif_size,
+        bundle_sha256: v.bundle_sha256.clone(),
+        bundle_size: v.bundle_size,
+        manifest_sha256: v.manifest_sha256.clone(),
+        manifest_size: v.manifest_size,
+        manifest_ipfs_cid: v.manifest_ipfs_cid.clone(),
+        spec_sha256: v.spec_sha256.clone(),
+        spec_size: v.spec_size,
+        spec_filename: format!("{}.appspec", pkg),
+        generator: v.generator.clone(),
+        built_at: v.built_at.clone(),
+        base_digest: v.base_digest.clone(),
+        requires: v.requires.clone(),
+        provides: v.provides.clone(),
+        ipfs_cid: v.ipfs_cid.clone(),
+        icon_sha256: v.icon_sha256.clone(),
+        icon_mimetype: v.icon_mimetype.clone(),
+        icon_size: v.icon_size,
+        icon_filename: v.icon_filename.clone(),
+        ..Default::default()
+    };
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&m)?);
+    } else {
+        print_meta_fields(&m);
+    }
     Ok(0)
 }
 

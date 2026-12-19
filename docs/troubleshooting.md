@@ -663,22 +663,24 @@ appspec repo publish --ipns # опубликовать
 `repo reindex --backfill-cid` в одиночку не помогает: он пишет `ipfs_cid` в
 `meta.json`, но **не пинит** блоб, поэтому `ipfs cat` всё равно timeout.
 
-## `repo show --root ipns://` → `repo show not supported in v1`
+## `repo show --root ipns://` → `no ipfs_cid`
 
-**Причина.** Индекс в IPFS — это один файл, а не директория. `meta.json` и
-`spec.appspec` per-package не адресуемы через `ipns://` / `ipfs://`.
+**Причина.** `repo show` без `--spec`/`--sif` работает по `index.json`.
+`--spec` и `--sif` требуют `ipfs_cid` у версии; старые версии могли быть
+опубликованы без `ipfs_cid`.
 
-**Решение.**
+**Решение.** Запинить/переиндексировать и опубликовать:
+
+~~~sh
+appspec repo pin
+appspec repo publish --ipns
+~~~
+
+Либо скачать пакет локально:
 
 ~~~sh
 appspec repo pull <name>:<ver> --from ipns://k51... --root ~/.local/share/appspec/repo
 appspec repo show <name>:<ver> --root ~/.local/share/appspec/repo
-~~~
-
-Или `ls` / `search` для просмотра индекса без скачивания:
-~~~sh
-appspec repo ls     --repo ipns://k51...
-appspec repo search foo --repo ipns://k51...
 ~~~
 
 ## `repo publish --ipns` → warnings про `ipfs_cid` или `not pinned`
