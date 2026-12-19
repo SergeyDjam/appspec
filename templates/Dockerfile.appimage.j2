@@ -58,7 +58,8 @@ RUN set -e ; \
     ./app.AppImage --appimage-extract ; \
     mkdir -p /bundle ; \
     cp -a /tmp/squashfs-root/. /bundle/ ; \
-    rm -f /tmp/app.AppImage ; \
+    rm -rf /tmp/squashfs-root /tmp/app.AppImage ; \
+    rm -rf /var/lib/apt/lists/* /var/cache/apk/* ; \
     echo "=== extracted AppImage ===" ; \
     ls -la /bundle/ | head -30
 

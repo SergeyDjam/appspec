@@ -209,27 +209,15 @@ pub(crate) fn read_index_text_from(origin: &str) -> Result<String> {
     }
     if let Some(ipns_name) = origin.strip_prefix("ipns://") {
         eprintln!("\x1b[2m[appspec] repo: {}\x1b[0m", origin);
-        if !super::ipfs::which_ipfs() {
-            bail!(
-                "ipns:// source requires `ipfs` binary in PATH \
-                 (set APPSPEC_IPFS to override)"
-            );
-        }
-        let cid = super::ipfs::name_resolve(ipns_name, 30)
-            .with_context(|| format!("resolve ipns://{}", ipns_name))?;
-        let bytes = super::ipfs::cat(&cid)
-            .with_context(|| format!("ipfs cat {} (via ipns://{})", cid, ipns_name))?;
+        let (bytes, _cid) =
+            super::ipfs::fetch_ipns_index(ipns_name, super::ipfs::default_timeout())
+                .with_context(|| format!("resolve ipns://{}", ipns_name))?;
         return String::from_utf8(bytes).context("IPNS index.json is not valid UTF-8");
     }
     if let Some(cid) = origin.strip_prefix("ipfs://") {
         eprintln!("\x1b[2m[appspec] repo: {}\x1b[0m", origin);
-        if !super::ipfs::which_ipfs() {
-            bail!(
-                "ipfs:// source requires `ipfs` binary in PATH \
-                 (set APPSPEC_IPFS to override)"
-            );
-        }
-        let bytes = super::ipfs::cat(cid).with_context(|| format!("ipfs cat {}", cid))?;
+        let bytes =
+            super::ipfs::cat_or_gateway(cid).with_context(|| format!("ipfs cat {}", cid))?;
         return String::from_utf8(bytes).context("IPFS index.json is not valid UTF-8");
     }
     let root = layout::RepoRoot::open(Path::new(origin))?;
@@ -1083,7 +1071,7 @@ fn show_ipfs(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
             );
         }
         let cid = ipfs_cid_for(v, pkg, ver)?;
-        let bytes = super::ipfs::cat(cid)
+        let bytes = super::ipfs::cat_or_gateway(cid)
             .with_context(|| format!("ipfs cat {} (sif for {}:{})", cid, pkg, ver))?;
         if !a.no_verify {
             let actual = util::sha256_hex(&bytes);
@@ -1104,7 +1092,7 @@ fn show_ipfs(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
     if a.spec {
         if v.kind == meta::PackageKind::Bundle {
             let cid = ipfs_cid_for(v, pkg, ver)?;
-            let bytes = super::ipfs::cat(cid)
+            let bytes = super::ipfs::cat_or_gateway(cid)
                 .with_context(|| format!("ipfs cat {} (bundle spec for {}:{})", cid, pkg, ver))?;
             if !a.no_verify {
                 let actual = util::sha256_hex(&bytes);
@@ -1122,7 +1110,7 @@ fn show_ipfs(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
             return Ok(0);
         }
         let cid = ipfs_cid_for(v, pkg, ver)?;
-        let bytes = super::ipfs::cat(cid)
+        let bytes = super::ipfs::cat_or_gateway(cid)
             .with_context(|| format!("ipfs cat {} (sif for {}:{})", cid, pkg, ver))?;
         let spec = spec_from_sif_bytes(&bytes, cid)?;
         if !a.no_verify {
@@ -1681,8 +1669,11 @@ pub struct ResolveArgs {
     /// IPNS name (`k51…`, `12D3Koo…` или другой libp2p-key CID).
     pub ipns_name: String,
     /// Таймаут резолва (сек). Использует `timeout` из PATH, если доступен.
-    #[arg(long, default_value_t = 30)]
+    #[arg(long, default_value_t = 0)]
     pub timeout_secs: u64,
+    /// Показать трассу попыток (cache / local ipfs / gateways) в stderr.
+    #[arg(long)]
+    pub trace: bool,
 }
 
 pub fn pin_cmd(a: PinArgs) -> Result<i32> {
@@ -1894,7 +1885,17 @@ pub fn publish_index(a: PublishIndexArgs) -> Result<i32> {
 }
 
 pub fn resolve(a: ResolveArgs) -> Result<i32> {
-    let cid = super::ipfs::name_resolve(&a.ipns_name, a.timeout_secs)?;
+    let timeout = if a.timeout_secs == 0 {
+        super::ipfs::default_timeout()
+    } else {
+        a.timeout_secs
+    };
+    let (cid, trace) = super::ipfs::name_resolve_trace(&a.ipns_name, timeout)?;
+    if a.trace {
+        for line in &trace {
+            eprintln!("[ipns] {}", line);
+        }
+    }
     println!("{}", cid);
     Ok(0)
 }

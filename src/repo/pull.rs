@@ -305,14 +305,7 @@ fn pull_from_ipfs_index(
     opts: &PullOpts,
 ) -> Result<()> {
     super::ipfs::validate_cid(index_cid)?;
-    if !super::ipfs::which_ipfs() {
-        bail!(
-            "`{}` not found in PATH; required for ipfs:// URLs",
-            super::ipfs::ipfs_bin()
-        );
-    }
-
-    let index_bytes = super::ipfs::cat(index_cid)
+    let index_bytes = super::ipfs::cat_or_gateway(index_cid)
         .with_context(|| format!("ipfs cat {} (index.json)", index_cid))?;
     let index_text =
         std::str::from_utf8(&index_bytes).context("parsing IPFS index.json: not valid UTF-8")?;
@@ -357,18 +350,9 @@ fn pull_from_ipns(
     ipns_name: &str,
     opts: &PullOpts,
 ) -> Result<()> {
-    if !super::ipfs::which_ipfs() {
-        bail!(
-            "`{}` not found in PATH; required for ipns:// sources",
-            super::ipfs::ipfs_bin()
-        );
-    }
-
-    let index_cid = super::ipfs::name_resolve(ipns_name, 30)
-        .with_context(|| format!("resolve ipns://{}", ipns_name))?;
-
-    let index_bytes = super::ipfs::cat(&index_cid)
-        .with_context(|| format!("ipfs cat {} (via ipns://{})", index_cid, ipns_name))?;
+    let (index_bytes, index_cid) =
+        super::ipfs::fetch_ipns_index(ipns_name, super::ipfs::default_timeout())
+            .with_context(|| format!("resolve ipns://{}", ipns_name))?;
     let index_text =
         std::str::from_utf8(&index_bytes).context("IPNS index.json is not valid UTF-8")?;
 
@@ -389,7 +373,7 @@ fn pull_from_ipns(
         .get(ver)
         .ok_or_else(|| anyhow!("{}:{} not in IPNS index (ipns://{})", name, ver, ipns_name))?;
     if v.is_bundle() {
-        return pull_bundle_from_ipfs(local_root, name, ver, v, &index, Some(&index_cid), opts);
+        return pull_bundle_from_ipfs(local_root, name, ver, v, &index, index_cid.as_deref(), opts);
     }
 
     let cid = v.ipfs_cid.as_deref().ok_or_else(|| {
@@ -412,7 +396,8 @@ fn pull_blob_from_ipfs(
 ) -> Result<()> {
     super::ipfs::validate_cid(cid)?;
 
-    let blob_bytes = super::ipfs::cat(cid).with_context(|| format!("ipfs cat {}", cid))?;
+    let blob_bytes =
+        super::ipfs::cat_or_gateway(cid).with_context(|| format!("ipfs cat {}", cid))?;
     let actual_sha = sha256_hex(&blob_bytes);
     if actual_sha != v.sif_sha256 {
         bail!(
@@ -613,8 +598,8 @@ fn pull_bundle_from_ipfs(
         .manifest_ipfs_cid
         .as_deref()
         .ok_or_else(|| anyhow!("no manifest_ipfs_cid for bundle {}:{}", name, ver))?;
-    let spec = super::ipfs::cat(spec_cid)?;
-    let manifest_bytes = super::ipfs::cat(manifest_cid)?;
+    let spec = super::ipfs::cat_or_gateway(spec_cid)?;
+    let manifest_bytes = super::ipfs::cat_or_gateway(manifest_cid)?;
     if sha256_hex(&spec) != v.spec_sha256 {
         bail!("bundle spec sha256 mismatch for {}:{}", name, ver);
     }

@@ -5,8 +5,9 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn ipfs_bin() -> String {
     std::env::var("APPSPEC_IPFS").unwrap_or_else(|_| "ipfs".to_string())
@@ -344,12 +345,159 @@ pub fn name_publish(key: &str, cid: &str) -> Result<String> {
     Ok(name)
 }
 
-/// `ipfs name resolve <name>` → index CID.
-///
-/// stdout: `/ipfs/<cid>`. Если `timeout` есть в PATH — обёртка с
-/// таймаутом (`timeout <secs> ipfs name resolve <name>`), иначе
-/// запускаем без таймаута, полагаясь на daemon.
-pub fn name_resolve(name: &str, timeout_secs: u64) -> Result<String> {
+pub fn default_timeout() -> u64 {
+    env_u64("APPSPEC_IPNS_TIMEOUT", 30).max(1)
+}
+
+pub fn gateways() -> Vec<String> {
+    let raw = std::env::var("APPSPEC_IPNS_GATEWAY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("APPSPEC_IPFS_GATEWAY").ok())
+        .unwrap_or_default();
+    raw.split(|c: char| c == ',' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .collect()
+}
+
+fn env_u64(key: &str, default: u64) -> u64 {
+    std::env::var(key)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn cache_ttl() -> u64 {
+    env_u64("APPSPEC_IPNS_CACHE_TTL", 60)
+}
+
+fn negative_ttl() -> u64 {
+    env_u64("APPSPEC_IPNS_NEGATIVE_TTL", 10)
+}
+
+fn cache_dir() -> Option<PathBuf> {
+    if let Some(v) = std::env::var_os("APPSPEC_IPNS_CACHE_DIR") {
+        if !v.is_empty() {
+            return Some(PathBuf::from(v));
+        }
+    }
+    if let Some(v) = std::env::var_os("XDG_CACHE_HOME") {
+        if !v.is_empty() {
+            return Some(PathBuf::from(v).join("appspec/ipns"));
+        }
+    }
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/appspec/ipns"))
+}
+
+fn cache_path(name: &str) -> Option<PathBuf> {
+    cache_dir().map(|d| {
+        d.join(format!(
+            "{}.cache",
+            crate::repo::util::sha256_hex(name.as_bytes())
+        ))
+    })
+}
+
+/// `(timestamp, Some(cid))` или `(timestamp, None)` для negative cache.
+fn cache_load(name: &str) -> Option<(u64, Option<String>)> {
+    let path = cache_path(name)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut parts = text.trim().splitn(3, ' ');
+    let kind = parts.next()?;
+    let ts: u64 = parts.next()?.parse().ok()?;
+    let value = parts
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    match kind {
+        "ok" => value.map(|v| (ts, Some(v))),
+        "err" => Some((ts, None)),
+        _ => None,
+    }
+}
+
+fn cache_store(name: &str, cid: Option<&str>) {
+    if cache_ttl() == 0 {
+        return;
+    }
+    let Some(path) = cache_path(name) else {
+        return;
+    };
+    let ttl = if cid.is_some() {
+        cache_ttl()
+    } else {
+        negative_ttl()
+    };
+    if ttl == 0 {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let text = match cid {
+        Some(cid) => format!("ok {} {}\n", now_secs(), cid),
+        None => format!("err {}\n", now_secs()),
+    };
+    let _ = std::fs::write(path, text);
+}
+
+fn percent_encode(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn gateway_name_resolve(gateway: &str, name: &str) -> Result<String> {
+    let url = format!(
+        "{}/api/v0/name/resolve?arg={}",
+        gateway.trim_end_matches('/'),
+        percent_encode(name)
+    );
+    let body = match appspec::site::http::post(&url) {
+        Ok(Some(b)) => b,
+        Ok(None) => return Err(anyhow!("HTTP 404")),
+        Err(post_err) => match appspec::site::http::get(&url) {
+            Ok(Some(b)) => b,
+            Ok(None) => return Err(anyhow!("HTTP 404")),
+            Err(get_err) => {
+                return Err(anyhow!(
+                    "POST failed ({post_err:#}); GET failed ({get_err:#})"
+                ))
+            }
+        },
+    };
+    let v: serde_json::Value =
+        serde_json::from_slice(&body).context("parsing gateway name/resolve JSON")?;
+    let path = v.get("Path").and_then(|x| x.as_str()).ok_or_else(|| {
+        anyhow!(
+            "gateway response has no Path: {}",
+            String::from_utf8_lossy(&body)
+        )
+    })?;
+    let cid = path
+        .strip_prefix("/ipfs/")
+        .ok_or_else(|| anyhow!("unexpected resolve Path `{path}`"))?;
+    validate_cid(cid)?;
+    Ok(cid.to_string())
+}
+
+fn name_resolve_cli(name: &str, timeout_secs: u64) -> Result<String> {
     let bin = ipfs_bin();
     if !which_ipfs() {
         bail!("`{}` not found in PATH; required for IPNS sources", bin);
@@ -389,6 +537,140 @@ pub fn name_resolve(name: &str, timeout_secs: u64) -> Result<String> {
         .to_string();
     validate_cid(&cid)?;
     Ok(cid)
+}
+
+/// `ipfs name resolve <name>` → index CID, с кэшем и fallback на HTTP
+/// IPNS-gateway (`/api/v0/name/resolve`).
+pub fn name_resolve_trace(name: &str, timeout_secs: u64) -> Result<(String, Vec<String>)> {
+    let mut trace = Vec::new();
+    if cache_ttl() > 0 {
+        if let Some((ts, value)) = cache_load(name) {
+            let ttl = if value.is_some() {
+                cache_ttl()
+            } else {
+                negative_ttl()
+            };
+            let age = now_secs().saturating_sub(ts);
+            if ttl > 0 && age < ttl {
+                match value {
+                    Some(cid) => {
+                        trace.push(format!("cache: hit (age {age}s) -> {cid}"));
+                        return Ok((cid, trace));
+                    }
+                    None => {
+                        trace.push(format!("cache: negative hit (age {age}s)"));
+                        bail!(
+                            "ipns resolve `{}` failed (cached negative result, age {}s; \
+                             set APPSPEC_IPNS_CACHE_TTL=0 to disable)",
+                            name,
+                            age
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let mut attempts = Vec::new();
+    if which_ipfs() {
+        match name_resolve_cli(name, timeout_secs) {
+            Ok(cid) => {
+                cache_store(name, Some(&cid));
+                trace.push(format!("local ipfs: ok -> {cid}"));
+                return Ok((cid, trace));
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                trace.push(format!("local ipfs: failed ({msg})"));
+                attempts.push(format!("local ipfs: {msg}"));
+            }
+        }
+    } else {
+        let msg = format!("`{}` not found in PATH", ipfs_bin());
+        trace.push(format!("local ipfs: failed ({msg})"));
+        attempts.push(format!("local ipfs: {msg}"));
+    }
+
+    for gateway in gateways() {
+        match gateway_name_resolve(&gateway, name) {
+            Ok(cid) => {
+                cache_store(name, Some(&cid));
+                trace.push(format!("gateway {gateway}: ok -> {cid}"));
+                return Ok((cid, trace));
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                trace.push(format!("gateway {gateway}: failed ({msg})"));
+                attempts.push(format!("gateway {gateway}: {msg}"));
+            }
+        }
+    }
+
+    cache_store(name, None);
+    trace.push("all resolvers failed".to_string());
+    bail!(
+        "ipns resolve `{}` failed (timeout {}s):\n  - {}",
+        name,
+        timeout_secs,
+        attempts.join("\n  - ")
+    );
+}
+
+pub fn name_resolve(name: &str, timeout_secs: u64) -> Result<String> {
+    name_resolve_trace(name, timeout_secs).map(|(cid, _)| cid)
+}
+
+/// `ipfs cat <cid>` с fallback на HTTP gateways (`/ipfs/<cid>`).
+pub fn cat_or_gateway(cid: &str) -> Result<Vec<u8>> {
+    validate_cid(cid)?;
+    let mut attempts = Vec::new();
+    if which_ipfs() {
+        match cat(cid) {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => attempts.push(format!("local ipfs: {e:#}")),
+        }
+    } else {
+        attempts.push(format!("local ipfs: `{}` not found in PATH", ipfs_bin()));
+    }
+    for gateway in gateways() {
+        let url = format!("{}/ipfs/{}", gateway.trim_end_matches('/'), cid);
+        match appspec::site::http::get(&url) {
+            Ok(Some(bytes)) => return Ok(bytes),
+            Ok(None) => attempts.push(format!("gateway {gateway}: HTTP 404")),
+            Err(e) => attempts.push(format!("gateway {gateway}: {e:#}")),
+        }
+    }
+    bail!("fetch {} failed:\n  - {}", cid, attempts.join("\n  - "))
+}
+
+/// Получить `index.json` по IPNS: local ipfs/cache → gateway API resolve →
+/// прямой HTTP `/ipns/<name>/index.json` (или `/ipns/<name>` для raw-CID).
+/// Возвращает `(bytes, Some(index_cid))`, если CID был разрешён.
+pub fn fetch_ipns_index(name: &str, timeout_secs: u64) -> Result<(Vec<u8>, Option<String>)> {
+    let mut attempts = Vec::new();
+    match name_resolve(name, timeout_secs) {
+        Ok(cid) => match cat_or_gateway(&cid) {
+            Ok(bytes) => return Ok((bytes, Some(cid))),
+            Err(e) => attempts.push(format!("cat {cid}: {e:#}")),
+        },
+        Err(e) => attempts.push(format!("resolve: {e:#}")),
+    }
+    for gateway in gateways() {
+        let base = gateway.trim_end_matches('/');
+        for suffix in ["/index.json", ""] {
+            let url = format!("{}/ipns/{}{}", base, percent_encode(name), suffix);
+            match appspec::site::http::get(&url) {
+                Ok(Some(bytes)) => return Ok((bytes, None)),
+                Ok(None) => attempts.push(format!("gateway {gateway}: HTTP 404")),
+                Err(e) => attempts.push(format!("gateway {gateway}: {e:#}")),
+            }
+        }
+    }
+    bail!(
+        "IPNS source ipns://{} failed:\n  - {}",
+        name,
+        attempts.join("\n  - ")
+    )
 }
 
 fn which_tool(name: &str) -> bool {
