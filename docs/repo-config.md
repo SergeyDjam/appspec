@@ -329,7 +329,7 @@ $ appspec repo serve --listen 127.0.0.1:8844
 ## v1-ограничения
 
 * HTTPS на клиенте — только через reverse proxy. `http_request` возвращает `only http:// URLs supported in v1`.
-* `source.ipfs` — задел; read-команды возвращают `ipfs:// show not supported in v1`.
+* `source.ipfs` — deprecated (`source.ipns`); read-команды и `repo show` поддерживают `ipfs://<index-cid>`, но поле будет удалено в v2.
 * `token = "keyring:…"` — v2.
 * `proxy` в профиле — задел; v1 использует `HTTP_PROXY`/`HTTPS_PROXY` из env.
 * `repo serve` и `repo add` на одном `<root>` теперь используют **единый** `<root>/.lock` (0.6.14); server `write_lock` остаётся только для сериализации потоков внутри одного процесса.

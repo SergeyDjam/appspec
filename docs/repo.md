@@ -501,9 +501,11 @@ ipns_key = "appspec-corp"
 3. `ipfs cat <ipfs_cid>` для SIF → проверка `sif_sha256`;
 4. запись в локальный репозиторий (`--root`, приёмник).
 
-**Read-команды** (`ls`, `search`, `verify`) поддерживают `--root ipns://NAME`
-и `--root ipfs://CID`. `show` — нет: per-package `meta.json` не адресуем,
-индекс — один файл.
+**Read-команды** (`ls`, `search`, `verify`, `show`) поддерживают `--root
+ipns://NAME` и `--root ipfs://CID`. `show` строит метаданные из `index.json`;
+для `--spec` и `--sif` используется `ipfs_cid` версии (`--spec` для SIF
+извлекает спеку из SIF-лейблов, для bundle читает сам bundle-blob). Если
+`ipfs_cid` нет — сначала `appspec repo pin` / публикация с `--pin-all`.
 
 ### IPFS-публикация: `repo pin`
 
