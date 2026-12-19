@@ -767,6 +767,12 @@ pub struct SearchArgs {
     pub json: bool,
     #[arg(long)]
     pub limit: Option<usize>,
+    /// Показать только установленные пакеты (user + global)
+    #[arg(long)]
+    pub installed: bool,
+    /// Показать статус установки (user/global) для найденных пакетов
+    #[arg(long)]
+    pub show_installed: bool,
     /// Path to a local repo, or ipns://NAME / ipfs://CID (alias: --repo)
     #[arg(long, alias = "repo")]
     pub root: Option<PathBuf>,
@@ -819,9 +825,27 @@ pub fn search(a: SearchArgs) -> Result<i32> {
         .as_deref()
         .and_then(|q| parse_package_query(q, &index));
     let limit = a.limit.unwrap_or(usize::MAX);
+    let include_installed = a.installed || a.show_installed;
+    let installed_map = if include_installed {
+        super::installed::by_name(&super::installed::scan())
+    } else {
+        std::collections::BTreeMap::new()
+    };
 
-    let mut results = Vec::new();
+    let mut results: Vec<(
+        &String,
+        &meta::IndexPackage,
+        Vec<&meta::IndexVersion>,
+        Vec<super::installed::InstalledPackage>,
+    )> = Vec::new();
     for (name, pkg) in &index.packages {
+        let installed = installed_map
+            .get(&name.to_lowercase())
+            .cloned()
+            .unwrap_or_default();
+        if a.installed && installed.is_empty() {
+            continue;
+        }
         if let Some(pq) = &pq {
             if !name.eq_ignore_ascii_case(&pq.name) {
                 continue;
@@ -877,7 +901,7 @@ pub fn search(a: SearchArgs) -> Result<i32> {
             continue;
         }
         versions.sort_by_cached_key(|v| std::cmp::Reverse(v.sort_key()));
-        results.push((name, pkg, versions));
+        results.push((name, pkg, versions, installed));
         if results.len() >= limit {
             break;
         }
@@ -886,8 +910,8 @@ pub fn search(a: SearchArgs) -> Result<i32> {
     if a.json {
         let json: Vec<serde_json::Value> = results
             .iter()
-            .map(|(n, p, vs)| {
-                serde_json::json!({
+            .map(|(n, p, vs, installed)| {
+                let mut obj = serde_json::json!({
                     "name": n,
                     "summary": p.summary,
                     "license": p.license,
@@ -901,15 +925,25 @@ pub fn search(a: SearchArgs) -> Result<i32> {
                         "bundle_sha256": v.bundle_sha256,
                         "manifest_sha256": v.manifest_sha256,
                     })).collect::<Vec<_>>(),
-                })
+                });
+                if include_installed {
+                    obj["installed"] =
+                        serde_json::to_value(installed).unwrap_or_else(|_| serde_json::json!([]));
+                }
+                obj
             })
             .collect();
         println!("{}", serde_json::to_string_pretty(&json)?);
     } else {
-        for (name, pkg, versions) in &results {
+        for (name, pkg, versions, installed) in &results {
             println!("{}", name);
             if let Some(s) = &pkg.summary {
                 println!("  {}", s);
+            }
+            if include_installed {
+                for pkg in installed {
+                    println!("  installed: {}", pkg.summary());
+                }
             }
             for v in versions {
                 let sha = v.artifact_sha256().unwrap_or("");

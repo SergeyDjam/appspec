@@ -634,3 +634,20 @@ appspec search demo:11.0-1   # точный ключ
 
 `demo` сначала ищет точное имя пакета, иначе — подстроку в имени/описании.
 `repo search` оставлен как deprecated alias.
+
+Показать уже установленные пакеты (user + global) и их scope/версию:
+
+```sh
+appspec search --installed
+appspec search --installed --json
+appspec search demo --show-installed
+```
+
+- `--installed` оставляет только пакеты, установленные в user
+  (`$XDG_DATA_HOME/appspec/installed`, `~/.local/share/appspec/installed`)
+  или global (`/var/lib/appspec/installed`);
+- `--show-installed` не фильтрует выдачу, а добавляет строки
+  `installed: user|global <version> (<kind>) -> <launcher>`;
+- в JSON при этих флагах появляется массив `installed` с полями
+  `name`, `scope`, `kind`, `version`, `launcher`, `installed_at`.
+  Учитываются и старые установки по `<state>/manifest.json`.

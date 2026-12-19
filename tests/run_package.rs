@@ -137,3 +137,69 @@ fn run_missing_package_errors() {
         .failure()
         .stderr(predicate::str::contains("not found"));
 }
+
+#[test]
+fn run_package_forwards_app_args() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("repo");
+    let ver_key = build_repo_with_pkg(&root, "foo", "1.0.0", "1");
+    let blob_bytes = "fake-sif-foo-1.0.0-1".to_string().into_bytes();
+    let sha = sha256_hex(&blob_bytes);
+    write_index(
+        &root,
+        serde_json::json!({
+            "foo": {
+                "versions": {
+                    ver_key: iv_json("1.0.0", "1", &sha, blob_bytes.len() as u64)
+                }
+            }
+        }),
+    );
+
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let log = tmp.path().join("apptainer.log");
+    let mock = bin.join("apptainer");
+    fs::write(
+        &mock,
+        "#!/bin/sh\n\
+         printf '%s\\n' \"$*\" >> \"$MOCK_LOG\"\n\
+         if [ \"$1\" = instance ] && [ \"$2\" = list ]; then printf 'INSTANCE NAME\\n'; exit 0; fi\n\
+         if [ \"$1\" = exec ]; then cat >/dev/null; fi\n\
+         exit 0\n",
+    )
+    .unwrap();
+    let mut perm = fs::metadata(&mock).unwrap().permissions();
+    perm.set_mode(0o755);
+    fs::set_permissions(&mock, perm).unwrap();
+
+    appspec()
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .env("MOCK_LOG", &log)
+        .env("XDG_CACHE_HOME", tmp.path().join("cache"))
+        .args([
+            "run",
+            "foo",
+            "--root",
+            root.to_str().unwrap(),
+            "--",
+            "--version",
+            "x",
+        ])
+        .assert()
+        .success();
+
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.contains("/bin/sh -s -- --version x"),
+        "package run args lost:\n{calls}"
+    );
+}

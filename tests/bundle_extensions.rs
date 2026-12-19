@@ -700,3 +700,90 @@ socket_dir = "$BUNDLE_DIR/run/podman"
         .failure()
         .stderr(predicate::str::contains("bins"));
 }
+
+// ===========================================================================
+// bundle: persist (фоновый запуск)
+// ===========================================================================
+
+#[test]
+fn persist_bundle_launcher_leaves_instance_running() {
+    let tmp = TempDir::new().unwrap();
+    let cache = tmp.path().join("cache");
+    let state = tmp.path().join("state");
+    fs::create_dir_all(&cache).unwrap();
+    fs::create_dir_all(&state).unwrap();
+
+    write_min_spec(tmp.path(), "base.appspec", "base", "persist = true");
+    let spec = write_spec_bundle(tmp.path(), "testpersist", "./base.appspec", "");
+
+    appspec()
+        .env("APPSPEC_BUNDLE_CACHE", &cache)
+        .env("APPSPEC_BUNDLE_HOME", &state)
+        .args(["bundle", "build", spec.to_str().unwrap()])
+        .assert()
+        .success();
+
+    let launcher = read_launcher(tmp.path(), "testpersist");
+    assert!(launcher.contains("persist = true: сервис остаётся в фоне"));
+    assert!(launcher.contains("запущен в фоне"));
+    assert!(
+        launcher.contains("/bin/sh /opt/appspec/bin/setup.sh \"$@\""),
+        "bundle launcher must forward args to setup.sh:\n{launcher}"
+    );
+    assert!(
+        !launcher.contains("trap cleanup EXIT INT TERM"),
+        "persist launcher must not stop instance on exit:\n{launcher}"
+    );
+    assert!(
+        !launcher.contains("while apptainer instance list"),
+        "persist launcher must not wait for base instance:\n{launcher}"
+    );
+}
+
+#[test]
+fn stop_bundle_stops_instances_with_bundle_prefix() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let log = tmp.path().join("apptainer.log");
+    let script = bin.join("apptainer");
+    fs::write(
+        &script,
+        "#!/bin/sh\n\
+         echo \"$*\" >> \"$MOCK_LOG\"\n\
+         if [ \"$1\" = instance ] && [ \"$2\" = list ]; then\n\
+           printf 'INSTANCE NAME\\nmybundle-123\\nother-456\\nmybundle-789\\n'\n\
+         fi\n\
+         exit 0\n",
+    )
+    .unwrap();
+    let mut perm = fs::metadata(&script).unwrap().permissions();
+    perm.set_mode(0o755);
+    fs::set_permissions(&script, perm).unwrap();
+
+    let spec = tmp.path().join("bundle.appspec");
+    fs::write(
+        &spec,
+        "[bundle]\nname = \"mybundle\"\n\n[bundle.base]\nsif = \"./base.sif\"\n",
+    )
+    .unwrap();
+    fs::write(tmp.path().join("base.sif"), b"fake").unwrap();
+
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    appspec()
+        .env("PATH", path)
+        .env("MOCK_LOG", &log)
+        .args(["stop", spec.to_str().unwrap()])
+        .assert()
+        .success();
+
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("instance stop mybundle-123"), "{calls}");
+    assert!(calls.contains("instance stop mybundle-789"), "{calls}");
+    assert!(!calls.contains("other-456"), "{calls}");
+}

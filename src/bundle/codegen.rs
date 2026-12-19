@@ -1537,6 +1537,10 @@ pub fn render_launcher(
 
     // --- настройки [runtime] базового спека -------------------------------
     let base_rt = base.runtime.as_ref();
+    // persist = true (сервисы/MCP): launcher должен вернуться сразу,
+    // не останавливая instance на EXIT. GUI-пакеты (persist = false)
+    // по-прежнему ждут завершения instance и убирают его trap-ом.
+    let base_persist = base_rt.and_then(|r| r.persist).unwrap_or(false);
     let base_bind_lines: Vec<String> = base_rt.map(build_bind_lines).unwrap_or_default();
     let mut base_bind_targets: HashSet<String> = HashSet::new();
     if let Some(rt) = base_rt {
@@ -1931,27 +1935,39 @@ pub fn render_launcher(
     writeln!(w, "    --env APPSPEC_INSTANCE=\"$INSTANCE_NAME\" \\")?;
     writeln!(w, "    \"$BASE_SIF\" \\")?;
     writeln!(w, "    \"$INSTANCE_NAME\" \\")?;
-    writeln!(w, "    /bin/sh /opt/appspec/bin/setup.sh")?;
+    writeln!(w, "    /bin/sh /opt/appspec/bin/setup.sh \"$@\"")?;
     writeln!(w)?;
-    writeln!(w, "cleanup() {{")?;
-    writeln!(
-        w,
-        "    apptainer instance stop \"$INSTANCE_NAME\" 2>/dev/null || true"
-    )?;
-    writeln!(w, "    rm -rf \"$BRIDGE_DIR\" 2>/dev/null || true")?;
-    write!(w, "{}", instance_cleanup)?;
-    writeln!(w)?;
-    writeln!(w, "}}")?;
-    writeln!(w, "trap cleanup EXIT INT TERM")?;
-    writeln!(w)?;
+    if base_persist {
+        // Сервис: instance живёт в фоне после выхода лаунчера.
+        // cleanup НЕ ставим — иначе trap на EXIT сразу остановил бы его.
+        writeln!(w, "# ---- persist = true: сервис остаётся в фоне ----")?;
+        writeln!(
+            w,
+            "echo \"=== bundle instance '$INSTANCE_NAME' запущен в фоне ===\" >&2"
+        )?;
+        writeln!(w, "echo \"    остановить: appspec stop <bundle-spec>\" >&2")?;
+        writeln!(w)?;
+    } else {
+        writeln!(w, "cleanup() {{")?;
+        writeln!(
+            w,
+            "    apptainer instance stop \"$INSTANCE_NAME\" 2>/dev/null || true"
+        )?;
+        writeln!(w, "    rm -rf \"$BRIDGE_DIR\" 2>/dev/null || true")?;
+        write!(w, "{}", instance_cleanup)?;
+        writeln!(w)?;
+        writeln!(w, "}}")?;
+        writeln!(w, "trap cleanup EXIT INT TERM")?;
+        writeln!(w)?;
 
-    writeln!(w, "# ---- wait for base instance (codium) ----")?;
-    writeln!(w, "while apptainer instance list 2>/dev/null \\")?;
-    writeln!(w, "    | awk 'NR>1 && NF>=1 {{print $1}}' \\")?;
-    writeln!(w, "    | grep -qx \"$INSTANCE_NAME\"; do")?;
-    writeln!(w, "    sleep 1")?;
-    writeln!(w, "done")?;
-    writeln!(w)?;
+        writeln!(w, "# ---- wait for base instance (GUI) ----")?;
+        writeln!(w, "while apptainer instance list 2>/dev/null \\")?;
+        writeln!(w, "    | awk 'NR>1 && NF>=1 {{print $1}}' \\")?;
+        writeln!(w, "    | grep -qx \"$INSTANCE_NAME\"; do")?;
+        writeln!(w, "    sleep 1")?;
+        writeln!(w, "done")?;
+        writeln!(w)?;
+    }
 
     Ok(s)
 }

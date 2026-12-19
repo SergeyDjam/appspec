@@ -93,6 +93,14 @@ appspec all    examples/strawberry.appspec
 appspec clean  examples/strawberry.appspec
 ```
 
+Аргументы после `--` передаются запускаемому приложению:
+
+```sh
+appspec run ./appspec-cli.appspec -- --version
+appspec run ./appspec-cli.appspec -- ps
+appspec run appspec-cli -- gen ./arti.appspec
+```
+
 Bundle:
 
 ```sh
@@ -155,7 +163,7 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 | `gen SPEC` | Сгенерировать Dockerfile и run-скрипт |
 | `build SPEC [-f]` | gen + image build + SIF |
 | `run SPEC [--build]` | Запустить launcher; `--build` сначала пересобирает устаревший/отсутствующий SIF |
-| `stop SPEC` | Остановить instance от `persist = true` |
+| `stop SPEC` | Остановить instance от `persist = true` (пакет или bundle) |
 | `all SPEC [-f]` | build + run |
 | `ps [--json] [--processes]` | Показать instance'ы и host-процессы |
 | `cache ls [--kind K] [--sort S] [--paths] [--json]` | Показать кеш |

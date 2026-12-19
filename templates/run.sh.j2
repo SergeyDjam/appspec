@@ -105,7 +105,7 @@ trap cleanup EXIT INT TERM
 
 apptainer exec $X_ENV \
     --pwd {{ workdir }} \
-    "instance://$INSTANCE_NAME" /bin/sh -s <<'{{ heredoc_tag }}'
+    "instance://$INSTANCE_NAME" /bin/sh -s -- "$@" <<'{{ heredoc_tag }}'
 {% if runtime_setup %}{{ runtime_setup }}
 {% endif %}{% if runtime_entry %}{{ runtime_entry }}
 {% endif %}{{ heredoc_tag }}
