@@ -282,6 +282,11 @@ impl Drop for ChildGuard {
 
 #[test]
 fn repo_serve_binds_overlay_ipv6_listen() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
     let Ok(probe) = TcpListener::bind("[::1]:0") else {
         eprintln!("SKIP: IPv6 loopback unavailable");
         return;
@@ -302,7 +307,9 @@ fn repo_serve_binds_overlay_ipv6_listen() {
         .assert()
         .success();
 
-    let child = std::process::Command::new(env!("CARGO_BIN_EXE_appspec"))
+    // Parse the actual listen address from stderr (robust on slow
+    // cross/QEMU runs where polling a fixed 3s window is too short).
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_appspec"))
         .args([
             "repo",
             "serve",
@@ -311,24 +318,60 @@ fn repo_serve_binds_overlay_ipv6_listen() {
             "--listen",
             &format!("ygg://[::1]:{port}"),
         ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let reader = BufReader::new(stderr);
+        for line in reader.lines() {
+            match line {
+                Ok(l) => {
+                    if tx.send(l).is_err() {
+                        return;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send("<EOF>".to_string());
+    });
     let _guard = ChildGuard(child);
 
-    let mut ready = false;
-    for _ in 0..150 {
-        if std::net::TcpStream::connect(format!("[::1]:{port}")).is_ok() {
-            ready = true;
-            break;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut log = Vec::new();
+    let authority = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            panic!(
+                "overlay repo serve did not report listening within 60s; stderr:\n{}",
+                log.join("\n")
+            );
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(ready, "overlay repo serve did not start");
+        match rx.recv_timeout(left) {
+            Ok(line) if line == "<EOF>" => {
+                panic!(
+                    "overlay repo serve exited before listening; stderr:\n{}",
+                    log.join("\n")
+                );
+            }
+            Ok(line) => {
+                if let Some(rest) = line.split("listening on http://").nth(1) {
+                    break rest.split_whitespace().next().unwrap_or("").to_string();
+                }
+                log.push(line);
+            }
+            Err(_) => panic!(
+                "timeout waiting for overlay repo serve listening line; stderr:\n{}",
+                log.join("\n")
+            ),
+        }
+    };
 
     appspec()
-        .args(["repo", "ls", "--repo", &format!("ygg://[::1]:{port}")])
+        .args(["repo", "ls", "--repo", &format!("ygg://{authority}")])
         .assert()
         .success();
 }

@@ -313,20 +313,21 @@ impl Drop for ChildGuard {
 }
 
 fn spawn_gateway(sc: &Path) -> (ChildGuard, String) {
-    use std::net::{TcpListener, TcpStream};
+    use std::io::{BufRead, BufReader};
     use std::process::Stdio;
-    use std::time::Duration;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
-    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = probe.local_addr().unwrap().port();
-    drop(probe);
-    let child = std::process::Command::new(env!("CARGO_BIN_EXE_appspec"))
+    // Let the child choose a free port (`--listen 127.0.0.1:0`) and read the
+    // actual address from stderr. This avoids port races and is robust on slow
+    // cross/QEMU test runs.
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_appspec"))
         .args([
             "repo",
             "ipfs",
             "gateway",
             "--listen",
-            &format!("127.0.0.1:{port}"),
+            "127.0.0.1:0",
             "--config",
             sc.to_str().unwrap(),
         ])
@@ -334,21 +335,56 @@ fn spawn_gateway(sc: &Path) -> (ChildGuard, String) {
         .env_remove("APPSPEC_IPFS_BACKEND")
         .env_remove("APPSPEC_IPFS_STORE")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let reader = BufReader::new(stderr);
+        for line in reader.lines() {
+            match line {
+                Ok(l) => {
+                    if tx.send(l).is_err() {
+                        return;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send("<EOF>".to_string());
+    });
     let guard = ChildGuard(child);
 
-    let addr = format!("127.0.0.1:{port}");
-    let mut ready = false;
-    for _ in 0..150 {
-        if TcpStream::connect(&addr).is_ok() {
-            ready = true;
-            break;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut log = Vec::new();
+    let addr = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            panic!(
+                "gateway did not report listening within 60s; stderr:\n{}",
+                log.join("\n")
+            );
         }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(ready, "gateway did not start on {addr}");
+        match rx.recv_timeout(left) {
+            Ok(line) if line == "<EOF>" => {
+                panic!(
+                    "gateway exited before listening; stderr:\n{}",
+                    log.join("\n")
+                );
+            }
+            Ok(line) => {
+                if let Some(rest) = line.strip_prefix("listening: http://") {
+                    break rest.trim().to_string();
+                }
+                log.push(line);
+            }
+            Err(_) => panic!(
+                "timeout waiting for gateway listening line; stderr:\n{}",
+                log.join("\n")
+            ),
+        }
+    };
     (guard, format!("http://{addr}"))
 }
 
