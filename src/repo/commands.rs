@@ -1,5 +1,6 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Subcommand};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -103,14 +104,11 @@ fn split_pv(s: &str) -> Result<(String, String)> {
 }
 
 fn is_http_url(s: &str) -> bool {
-    s.starts_with("http://") || s.starts_with("https://")
+    super::overlay::is_http_like(s)
 }
 
-fn is_url_like(s: &str) -> bool {
-    s.starts_with("http://")
-        || s.starts_with("https://")
-        || s.starts_with("ipfs://")
-        || s.starts_with("ipns://")
+pub(crate) fn is_url_like(s: &str) -> bool {
+    super::overlay::is_url_like(s)
 }
 // ===========================================================================
 // origin resolution (search / ls / show / verify)
@@ -122,71 +120,81 @@ fn is_url_like(s: &str) -> bool {
 /// `default_root()`. Если значение — не URL и не похоже на путь
 /// (`/`, `~`, `.`), пробуем найти профиль с таким именем; если нет —
 /// трактуем как относительный путь.
-fn resolve_origin(root: &Option<PathBuf>) -> Result<String> {
-    if let Some(p) = root {
-        let s = p.display().to_string();
-        if !s.is_empty() {
-            return Ok(expand_origin(&s));
+fn resolve_origins(root: &[PathBuf]) -> Result<Vec<String>> {
+    let expand = |s: &str| -> Result<Vec<String>> {
+        if is_url_like(s) || s.starts_with('/') || s.starts_with('~') || s.starts_with('.') {
+            return Ok(vec![s.to_string()]);
         }
+        if let Ok((_, cc)) = config::find_client_config(None) {
+            if let Some(p) = cc.profile(s) {
+                return profile_sources(p);
+            }
+        }
+        Ok(vec![s.to_string()])
+    };
+    if !root.is_empty() {
+        let mut out = Vec::new();
+        for p in root {
+            let s = p.display().to_string();
+            if s.is_empty() {
+                continue;
+            }
+            for o in expand(&s)? {
+                if !out.contains(&o) {
+                    out.push(o);
+                }
+            }
+        }
+        if out.is_empty() {
+            bail!("no sources: --repo/--root is empty");
+        }
+        return Ok(out);
     }
     if let Ok(v) = std::env::var("APPSPEC_REPO") {
         if !v.is_empty() {
-            return Ok(expand_origin(&v));
+            return expand(&v);
         }
     }
     if let Ok((_, cc)) = config::find_client_config(None) {
         if let Some(def) = &cc.default {
             if let Some(p) = cc.profile(def) {
-                return profile_origin(p);
+                return profile_sources(p);
             }
         }
     }
-    Ok(default_root().display().to_string())
+    Ok(vec![default_root().display().to_string()])
 }
 
-fn expand_origin(s: &str) -> String {
-    if is_url_like(s) {
-        return s.to_string();
-    }
-    if s.starts_with('/') || s.starts_with('~') || s.starts_with('.') {
-        return s.to_string();
-    }
-    if let Ok((_, cc)) = config::find_client_config(None) {
-        if let Some(p) = cc.profile(s) {
-            if let Ok(o) = profile_origin(p) {
-                return o;
-            }
+fn source_origins(s: &super::config::RepoSourceTable, out: &mut Vec<String>) {
+    if let Some(ipns) = &s.ipns {
+        let o = format!("ipns://{}", ipns);
+        if !out.contains(&o) {
+            out.push(o);
         }
     }
-    s.to_string()
-}
-
-fn profile_origin(p: &super::RepoProfile) -> Result<String> {
-    if let Some(url) = &p.source.url {
-        return Ok(url.clone());
+    if let Some(url) = &s.url {
+        if !out.contains(url) {
+            out.push(url.clone());
+        }
     }
-    if let Some(path) = &p.source.path {
-        return Ok(path.display().to_string());
+    if let Some(path) = &s.path {
+        let o = path.display().to_string();
+        if !out.contains(&o) {
+            out.push(o);
+        }
     }
-    if let Some(ipns) = &p.source.ipns {
-        return Ok(format!("ipns://{}", ipns));
+    if let Some(ipfs) = &s.ipfs {
+        let o = format!("ipfs://{}", ipfs);
+        if !out.contains(&o) {
+            out.push(o);
+        }
     }
-    if let Some(ipfs) = &p.source.ipfs {
-        return Ok(format!("ipfs://{}", ipfs));
-    }
-    bail!("profile `{}`: no source", p.name)
 }
 
 pub(crate) fn profile_sources(p: &super::RepoProfile) -> Result<Vec<String>> {
     let mut v = Vec::new();
-    if let Some(ipns) = &p.source.ipns {
-        v.push(format!("ipns://{}", ipns));
-    }
-    if let Some(url) = &p.source.url {
-        v.push(url.clone());
-    }
-    if let Some(path) = &p.source.path {
-        v.push(path.display().to_string());
+    for s in p.source_list() {
+        source_origins(s, &mut v);
     }
     if v.is_empty() {
         bail!(
@@ -196,8 +204,232 @@ pub(crate) fn profile_sources(p: &super::RepoProfile) -> Result<Vec<String>> {
     }
     Ok(v)
 }
-pub(crate) fn read_index_text_from(origin: &str) -> Result<String> {
+#[derive(Debug, Clone)]
+struct SourceStat {
+    origin: String,
+    error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct VersionConflict {
+    name: String,
+    version: String,
+    winner: String,
+    loser: String,
+    winner_sha: String,
+    loser_sha: String,
+}
+
+impl VersionConflict {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name": self.name,
+            "version": self.version,
+            "winner": self.winner,
+            "loser": self.loser,
+            "winner_sha256": self.winner_sha,
+            "loser_sha256": self.loser_sha,
+        })
+    }
+}
+
+struct FederatedIndex {
+    index: meta::IndexV1,
+    version_sources: BTreeMap<(String, String), Vec<String>>,
+    conflicts: Vec<VersionConflict>,
+}
+
+impl FederatedIndex {
+    fn sources_for(&self, name: &str, version: &str) -> Vec<String> {
+        self.version_sources
+            .get(&(name.to_string(), version.to_string()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn conflicts_for(&self, name: &str, version: Option<&str>) -> Vec<&VersionConflict> {
+        self.conflicts
+            .iter()
+            .filter(|c| c.name == name && version.map(|v| c.version == v).unwrap_or(true))
+            .collect()
+    }
+}
+
+fn load_federated(origins: &[String], strict: bool, trace: bool) -> Result<FederatedIndex> {
+    let mut sources = Vec::new();
+    let mut loaded: Vec<(String, meta::IndexV1)> = Vec::new();
+    let mut errors = Vec::new();
+
+    for origin in origins {
+        match read_index_from(origin) {
+            Ok(index) => {
+                let versions: usize = index.packages.values().map(|p| p.versions.len()).sum();
+                if trace {
+                    eprintln!(
+                        "[federation] {origin}: ok (packages={}, versions={versions})",
+                        index.packages.len()
+                    );
+                }
+                sources.push(SourceStat {
+                    origin: origin.clone(),
+                    error: None,
+                });
+                loaded.push((origin.clone(), index));
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                if trace {
+                    eprintln!("[federation] {origin}: failed: {msg}");
+                }
+                errors.push(format!("{origin}: {msg}"));
+                sources.push(SourceStat {
+                    origin: origin.clone(),
+                    error: Some(msg),
+                });
+            }
+        }
+    }
+
+    if loaded.is_empty() {
+        bail!(
+            "all {} source(s) failed:\n  - {}",
+            origins.len(),
+            errors.join("\n  - ")
+        );
+    }
+    for s in &sources {
+        if let Some(e) = &s.error {
+            eprintln!("warning: source {} unavailable: {}", s.origin, e);
+        }
+    }
+
+    let first = &loaded[0].1;
+    let mut merged = meta::IndexV1 {
+        schema: first.schema,
+        repo: first.repo.clone(),
+        updated: first.updated.clone(),
+        generator: first.generator.clone(),
+        signature: first.signature.clone(),
+        packages: BTreeMap::new(),
+    };
+    let mut version_sources: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    let mut conflicts = Vec::new();
+
+    for (origin, idx) in &loaded {
+        if idx.updated > merged.updated {
+            merged.updated = idx.updated.clone();
+        }
+        for (name, pkg) in &idx.packages {
+            let entry = merged
+                .packages
+                .entry(name.clone())
+                .or_insert_with(|| meta::IndexPackage {
+                    summary: pkg.summary.clone(),
+                    license: pkg.license.clone(),
+                    vendor: pkg.vendor.clone(),
+                    url: pkg.url.clone(),
+                    versions: BTreeMap::new(),
+                });
+            if entry.summary.is_none() {
+                entry.summary = pkg.summary.clone();
+            }
+            if entry.license.is_none() {
+                entry.license = pkg.license.clone();
+            }
+            if entry.vendor.is_none() {
+                entry.vendor = pkg.vendor.clone();
+            }
+            if entry.url.is_none() {
+                entry.url = pkg.url.clone();
+            }
+            for (vkey, v) in &pkg.versions {
+                let key = (name.clone(), vkey.clone());
+                if let Some(existing) = entry.versions.get(vkey) {
+                    let old_sha = existing.artifact_sha256().unwrap_or("");
+                    let new_sha = v.artifact_sha256().unwrap_or("");
+                    let ops = version_sources.entry(key).or_default();
+                    if !ops.contains(origin) {
+                        ops.push(origin.clone());
+                    }
+                    if old_sha != new_sha || existing.kind != v.kind {
+                        let winner = ops.first().cloned().unwrap_or_default();
+                        if strict {
+                            conflicts.push(VersionConflict {
+                                name: name.clone(),
+                                version: vkey.clone(),
+                                winner,
+                                loser: origin.clone(),
+                                winner_sha: old_sha.to_string(),
+                                loser_sha: new_sha.to_string(),
+                            });
+                        } else {
+                            eprintln!(
+                                "warning: conflict {}:{} — keeping {} ({}), ignoring {} ({})",
+                                name,
+                                vkey,
+                                winner,
+                                if old_sha.is_empty() { "-" } else { old_sha },
+                                origin,
+                                if new_sha.is_empty() { "-" } else { new_sha },
+                            );
+                            conflicts.push(VersionConflict {
+                                name: name.clone(),
+                                version: vkey.clone(),
+                                winner,
+                                loser: origin.clone(),
+                                winner_sha: old_sha.to_string(),
+                                loser_sha: new_sha.to_string(),
+                            });
+                        }
+                    }
+                } else {
+                    entry.versions.insert(vkey.clone(), v.clone());
+                    version_sources.entry(key).or_default().push(origin.clone());
+                }
+            }
+        }
+    }
+
+    if strict && !conflicts.is_empty() {
+        let summary: Vec<String> = conflicts
+            .iter()
+            .map(|c| format!("{}:{} ({} vs {})", c.name, c.version, c.winner, c.loser))
+            .collect();
+        bail!(
+            "{} version conflict(s) between sources (--strict):\n  - {}",
+            conflicts.len(),
+            summary.join("\n  - ")
+        );
+    }
+
+    Ok(FederatedIndex {
+        index: merged,
+        version_sources,
+        conflicts,
+    })
+}
+
+fn maybe_seed_received(origin: &str, cids: &[String]) {
+    if cids.is_empty() {
+        return;
+    }
+    let backend = super::ipfs::backend_from_env();
+    let config_mode = super::config::client_share_mode();
+    if let Err(e) = super::share::seed_cids(
+        &backend,
+        cids,
+        origin,
+        "repository content",
+        super::share::ShareConsent::Ask,
+        config_mode,
+    ) {
+        eprintln!("warning: seed {}: {:#}", origin, e);
+    }
+}
+
+fn read_index_text_meta(origin: &str) -> Result<(String, Option<String>, bool)> {
     if is_http_url(origin) {
+        let origin = super::overlay::normalize_http_url(origin)?;
         eprintln!("\x1b[2m[appspec] repo: {}\x1b[0m", origin);
         let url = format!("{}/index.json", origin.trim_end_matches('/'));
         let (status, _h, body) = super::http::http_request(&url, "GET", &[], None)
@@ -205,29 +437,41 @@ pub(crate) fn read_index_text_from(origin: &str) -> Result<String> {
         if status != 200 {
             bail!("GET {} returned {}", url, status);
         }
-        return String::from_utf8(body).context("remote index.json is not valid UTF-8");
+        let text = String::from_utf8(body).context("remote index.json is not valid UTF-8")?;
+        return Ok((text, None, false));
     }
     if let Some(ipns_name) = origin.strip_prefix("ipns://") {
         eprintln!("\x1b[2m[appspec] repo: {}\x1b[0m", origin);
-        let (bytes, _cid) =
+        let (bytes, cid, is_dir) =
             super::ipfs::fetch_ipns_index(ipns_name, super::ipfs::default_timeout())
                 .with_context(|| format!("resolve ipns://{}", ipns_name))?;
-        return String::from_utf8(bytes).context("IPNS index.json is not valid UTF-8");
+        let text = String::from_utf8(bytes).context("IPNS index.json is not valid UTF-8")?;
+        if let Some(cid) = &cid {
+            maybe_seed_received(origin, std::slice::from_ref(cid));
+        }
+        return Ok((text, cid, is_dir));
     }
     if let Some(cid) = origin.strip_prefix("ipfs://") {
         eprintln!("\x1b[2m[appspec] repo: {}\x1b[0m", origin);
-        let bytes =
-            super::ipfs::cat_or_gateway(cid).with_context(|| format!("ipfs cat {}", cid))?;
-        return String::from_utf8(bytes).context("IPFS index.json is not valid UTF-8");
+        let (bytes, is_dir) = super::ipfs::fetch_index_for_cid(cid)
+            .with_context(|| format!("ipfs cat {} (index.json)", cid))?;
+        let text = String::from_utf8(bytes).context("IPFS index.json is not valid UTF-8")?;
+        let cid_owned = cid.to_string();
+        maybe_seed_received(origin, std::slice::from_ref(&cid_owned));
+        return Ok((text, Some(cid_owned), is_dir));
     }
     let root = layout::RepoRoot::open(Path::new(origin))?;
-    std::fs::read_to_string(root.index_path())
-        .with_context(|| format!("reading {}", root.index_path().display()))
+    let text = std::fs::read_to_string(root.index_path())
+        .with_context(|| format!("reading {}", root.index_path().display()))?;
+    Ok((text, None, false))
 }
 
-fn read_index_from(origin: &str) -> Result<meta::IndexV1> {
-    let text = read_index_text_from(origin)?;
-    let index: meta::IndexV1 = serde_json::from_str(&text)
+pub(crate) fn read_index_text_from(origin: &str) -> Result<String> {
+    read_index_text_meta(origin).map(|(text, _, _)| text)
+}
+
+fn parse_index(origin: &str, text: &str) -> Result<meta::IndexV1> {
+    let index: meta::IndexV1 = serde_json::from_str(text)
         .with_context(|| format!("parsing index.json from {}", origin))?;
     if index.schema != 1 {
         bail!(
@@ -236,6 +480,17 @@ fn read_index_from(origin: &str) -> Result<meta::IndexV1> {
         );
     }
     Ok(index)
+}
+
+fn read_index_from(origin: &str) -> Result<meta::IndexV1> {
+    let text = read_index_text_from(origin)?;
+    parse_index(origin, &text)
+}
+
+fn read_index_remote(origin: &str) -> Result<(meta::IndexV1, Option<String>, bool)> {
+    let (text, cid, is_dir) = read_index_text_meta(origin)?;
+    let index = parse_index(origin, &text)?;
+    Ok((index, cid, is_dir))
 }
 
 fn is_remote_origin(origin: &str) -> bool {
@@ -561,6 +816,7 @@ pub fn reindex(a: ReindexArgs) -> Result<i32> {
 
 fn backfill_ipfs_cid(root: &layout::RepoRoot) -> Result<usize> {
     const SMALL_CID_LIMIT: u64 = 262144;
+    let backend = super::ipfs::backend_for_root(root)?;
     let mut count = 0usize;
     let pkg_root = root.packages_dir();
     if !pkg_root.exists() {
@@ -589,10 +845,10 @@ fn backfill_ipfs_cid(root: &layout::RepoRoot) -> Result<usize> {
             if meta.ipfs_cid.is_some() {
                 continue;
             }
-            let new_cid: Option<String> = if super::ipfs::which_ipfs() {
+            let new_cid: Option<String> = if backend.is_available() {
                 let blob = crate::repo::util::blob_path(&root.path, &meta.sif_sha256);
                 if blob.is_file() {
-                    super::ipfs::add_file_only_hash(&blob).ok()
+                    backend.add_file_only_hash(&blob).ok()
                 } else {
                     None
                 }
@@ -678,14 +934,22 @@ pub struct LsArgs {
     pub package: Option<String>,
     #[arg(long)]
     pub json: bool,
-    /// Path to a local repo, or ipns://NAME / ipfs://CID (alias: --repo)
+    /// Path to a local repo, or ipns://NAME / ipfs://CID (repeatable; alias: --repo)
     #[arg(long, alias = "repo")]
-    pub root: Option<PathBuf>,
+    pub root: Vec<PathBuf>,
+    /// Ошибка при конфликте версий между источниками
+    #[arg(long)]
+    pub strict: bool,
+    /// Показать трассу источников/конфликтов в stderr
+    #[arg(long)]
+    pub trace: bool,
 }
 
 pub fn ls(a: LsArgs) -> Result<i32> {
-    let origin = resolve_origin(&a.root)?;
-    let index = read_index_from(&origin)?;
+    let origins = resolve_origins(&a.root)?;
+    let fed = load_federated(&origins, a.strict, a.trace)?;
+    let index = &fed.index;
+    let multi = origins.len() > 1;
     match a.package {
         Some(p) => {
             let key = p.to_ascii_lowercase();
@@ -694,7 +958,33 @@ pub fn ls(a: LsArgs) -> Result<i32> {
                 .get(&key)
                 .ok_or_else(|| anyhow!("package not found: {}", p))?;
             if a.json {
-                println!("{}", serde_json::to_string_pretty(&pkg.versions)?);
+                let value = if multi {
+                    let mut map = BTreeMap::new();
+                    for (k, v) in &pkg.versions {
+                        let mut vv = serde_json::to_value(v)?;
+                        if let Some(obj) = vv.as_object_mut() {
+                            obj.insert(
+                                "sources".into(),
+                                serde_json::json!(fed.sources_for(&key, k)),
+                            );
+                            let conflicts = fed.conflicts_for(&key, Some(k));
+                            if !conflicts.is_empty() {
+                                obj.insert(
+                                    "conflicts".into(),
+                                    serde_json::json!(conflicts
+                                        .iter()
+                                        .map(|c| c.to_json())
+                                        .collect::<Vec<_>>()),
+                                );
+                            }
+                        }
+                        map.insert(k.clone(), vv);
+                    }
+                    serde_json::Value::Object(map.into_iter().collect())
+                } else {
+                    serde_json::to_value(&pkg.versions)?
+                };
+                println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
                 let mut versions: Vec<(&String, &meta::IndexVersion)> =
                     pkg.versions.iter().collect();
@@ -706,21 +996,61 @@ pub fn ls(a: LsArgs) -> Result<i32> {
                         v.sif_size
                     };
                     let sha = v.artifact_sha256().unwrap_or("");
+                    let sources = if multi {
+                        format!("  sources=[{}]", fed.sources_for(&key, k).join(","))
+                    } else {
+                        String::new()
+                    };
                     println!(
-                        "{:<24}  {:>12}  kind={}  tags=[{}]  arch={}  sha={}",
+                        "{:<24}  {:>12}  kind={}  tags=[{}]  arch={}  sha={}{}",
                         k,
                         size,
                         v.kind.as_str(),
                         v.tags.join(","),
                         v.arch,
-                        sha.get(..12).unwrap_or(sha)
+                        sha.get(..12).unwrap_or(sha),
+                        sources
                     );
                 }
             }
         }
         None => {
             if a.json {
-                println!("{}", serde_json::to_string_pretty(&index.packages)?);
+                let value = if multi {
+                    let mut map = BTreeMap::new();
+                    for (name, pkg) in &index.packages {
+                        let mut pv = serde_json::to_value(pkg)?;
+                        if let Some(obj) = pv.as_object_mut() {
+                            let mut versions = serde_json::Map::new();
+                            for (k, v) in &pkg.versions {
+                                let mut vv = serde_json::to_value(v)?;
+                                if let Some(vobj) = vv.as_object_mut() {
+                                    vobj.insert(
+                                        "sources".into(),
+                                        serde_json::json!(fed.sources_for(name, k)),
+                                    );
+                                    let conflicts = fed.conflicts_for(name, Some(k));
+                                    if !conflicts.is_empty() {
+                                        vobj.insert(
+                                            "conflicts".into(),
+                                            serde_json::json!(conflicts
+                                                .iter()
+                                                .map(|c| c.to_json())
+                                                .collect::<Vec<_>>()),
+                                        );
+                                    }
+                                }
+                                versions.insert(k.clone(), vv);
+                            }
+                            obj.insert("versions".into(), serde_json::Value::Object(versions));
+                        }
+                        map.insert(name.clone(), pv);
+                    }
+                    serde_json::Value::Object(map.into_iter().collect())
+                } else {
+                    serde_json::to_value(&index.packages)?
+                };
+                println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
                 for (name, pkg) in &index.packages {
                     let latest =
@@ -761,9 +1091,15 @@ pub struct SearchArgs {
     /// Показать статус установки (user/global) для найденных пакетов
     #[arg(long)]
     pub show_installed: bool,
-    /// Path to a local repo, or ipns://NAME / ipfs://CID (alias: --repo)
+    /// Path to a local repo, or ipns://NAME / ipfs://CID (repeatable; alias: --repo)
     #[arg(long, alias = "repo")]
-    pub root: Option<PathBuf>,
+    pub root: Vec<PathBuf>,
+    /// Ошибка при конфликте версий между источниками
+    #[arg(long)]
+    pub strict: bool,
+    /// Показать трассу источников/конфликтов в stderr
+    #[arg(long)]
+    pub trace: bool,
 }
 
 struct PackageQuery {
@@ -805,13 +1141,15 @@ fn version_matches(pkg: &meta::IndexPackage, v: &meta::IndexVersion, spec: &str)
 }
 
 pub fn search(a: SearchArgs) -> Result<i32> {
-    let origin = resolve_origin(&a.root)?;
-    let index = read_index_from(&origin)?;
+    let origins = resolve_origins(&a.root)?;
+    let fed = load_federated(&origins, a.strict, a.trace)?;
+    let index = &fed.index;
+    let multi = origins.len() > 1;
     let q = a.query.as_deref().map(str::to_lowercase);
     let pq = a
         .query
         .as_deref()
-        .and_then(|q| parse_package_query(q, &index));
+        .and_then(|q| parse_package_query(q, index));
     let limit = a.limit.unwrap_or(usize::MAX);
     let include_installed = a.installed || a.show_installed;
     let installed_map = if include_installed {
@@ -899,20 +1237,43 @@ pub fn search(a: SearchArgs) -> Result<i32> {
         let json: Vec<serde_json::Value> = results
             .iter()
             .map(|(n, p, vs, installed)| {
+                let versions: Vec<serde_json::Value> = vs
+                    .iter()
+                    .map(|v| {
+                        let key = p
+                            .versions
+                            .iter()
+                            .find(|(_, x)| std::ptr::eq(*x, *v))
+                            .map(|(k, _)| k.clone())
+                            .unwrap_or_else(|| format!("{}-{}", v.version, v.release));
+                        let mut vo = serde_json::json!({
+                            "version": v.version,
+                            "release": v.release,
+                            "arch": v.arch,
+                            "kind": v.kind.as_str(),
+                            "sif_sha256": v.sif_sha256,
+                            "bundle_sha256": v.bundle_sha256,
+                            "manifest_sha256": v.manifest_sha256,
+                        });
+                        if multi {
+                            vo["sources"] = serde_json::json!(fed.sources_for(n.as_str(), &key));
+                            let cs = fed.conflicts_for(n.as_str(), Some(&key));
+                            if !cs.is_empty() {
+                                vo["conflicts"] = serde_json::json!(cs
+                                    .iter()
+                                    .map(|c| c.to_json())
+                                    .collect::<Vec<_>>());
+                            }
+                        }
+                        vo
+                    })
+                    .collect();
                 let mut obj = serde_json::json!({
                     "name": n,
                     "summary": p.summary,
                     "license": p.license,
                     "vendor": p.vendor,
-                    "versions": vs.iter().map(|v| serde_json::json!({
-                        "version": v.version,
-                        "release": v.release,
-                        "arch": v.arch,
-                        "kind": v.kind.as_str(),
-                        "sif_sha256": v.sif_sha256,
-                        "bundle_sha256": v.bundle_sha256,
-                        "manifest_sha256": v.manifest_sha256,
-                    })).collect::<Vec<_>>(),
+                    "versions": versions,
                 });
                 if include_installed {
                     obj["installed"] =
@@ -935,13 +1296,25 @@ pub fn search(a: SearchArgs) -> Result<i32> {
             }
             for v in versions {
                 let sha = v.artifact_sha256().unwrap_or("");
+                let key = pkg
+                    .versions
+                    .iter()
+                    .find(|(_, x)| std::ptr::eq(*x, *v))
+                    .map(|(k, _)| k.clone())
+                    .unwrap_or_else(|| format!("{}-{}", v.version, v.release));
+                let sources = if multi {
+                    format!("  sources=[{}]", fed.sources_for(name, &key).join(","))
+                } else {
+                    String::new()
+                };
                 println!(
-                    "  {}-{}  kind={}  arch={}  sha={}",
+                    "  {}-{}  kind={}  arch={}  sha={}{}",
                     v.version,
                     v.release,
                     v.kind.as_str(),
                     v.arch,
-                    sha.get(..12).unwrap_or(sha)
+                    sha.get(..12).unwrap_or(sha),
+                    sources
                 );
             }
         }
@@ -960,24 +1333,55 @@ pub struct ShowArgs {
     pub sif: Option<PathBuf>,
     #[arg(long)]
     pub no_verify: bool,
-    /// Path to a local repo, or ipns://NAME / ipfs://CID (alias: --repo)
+    /// Path to a local repo, or ipns://NAME / ipfs://CID (repeatable; alias: --repo)
     #[arg(long, alias = "repo")]
-    pub root: Option<PathBuf>,
+    pub root: Vec<PathBuf>,
+    /// Ошибка при конфликте версий между источниками
+    #[arg(long)]
+    pub strict: bool,
+    /// Показать трассу источников/конфликтов в stderr
+    #[arg(long)]
+    pub trace: bool,
 }
 
 pub fn show(a: ShowArgs) -> Result<i32> {
-    let origin = resolve_origin(&a.root)?;
+    let origins = resolve_origins(&a.root)?;
     let (pkg, ver) = split_pv(&a.package_version)?;
+    let origin = if origins.len() > 1 {
+        let fed = load_federated(&origins, a.strict, a.trace)?;
+        let chosen = fed
+            .version_sources
+            .get(&(pkg.clone(), ver.clone()))
+            .and_then(|s| s.first())
+            .cloned()
+            .ok_or_else(|| anyhow!("not found: {}:{}", pkg, ver))?;
+        if a.trace {
+            eprintln!("[federation] {}:{} from {}", pkg, ver, chosen);
+            for c in fed.conflicts_for(&pkg, Some(&ver)) {
+                eprintln!(
+                    "[federation] conflict {}:{}: keeping {} ({}), ignoring {} ({})",
+                    c.name, c.version, c.winner, c.winner_sha, c.loser, c.loser_sha
+                );
+            }
+        }
+        chosen
+    } else {
+        origins[0].clone()
+    };
+    show_from_origin(&origin, &pkg, &ver, &a)
+}
 
-    if is_http_url(&origin) {
-        return show_http(&origin, &pkg, &ver, &a);
+fn show_from_origin(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
+    if is_http_url(origin) {
+        let normalized = super::overlay::normalize_http_url(origin)?;
+        return show_http(&normalized, pkg, ver, a);
     }
     if origin.starts_with("ipns://") || origin.starts_with("ipfs://") {
-        return show_ipfs(&origin, &pkg, &ver, &a);
+        return show_ipfs(origin, pkg, ver, a);
     }
 
-    let root = layout::RepoRoot::open(Path::new(&origin))?;
-    let meta_path = root.packages_dir().join(&pkg).join(&ver).join("meta.json");
+    let root = layout::RepoRoot::open(Path::new(origin))?;
+    let meta_path = root.packages_dir().join(pkg).join(ver).join("meta.json");
     if !meta_path.is_file() {
         bail!("not found: {}:{}", pkg, ver);
     }
@@ -988,7 +1392,7 @@ pub fn show(a: ShowArgs) -> Result<i32> {
         return Ok(0);
     }
 
-    if let Some(out) = a.sif {
+    if let Some(out) = &a.sif {
         let m: meta::MetaV1 = serde_json::from_str(&std::fs::read_to_string(&meta_path)?)?;
         if m.is_bundle() {
             bail!(
@@ -1004,7 +1408,7 @@ pub fn show(a: ShowArgs) -> Result<i32> {
                 bail!("blob {} sha256 mismatch", blob.display());
             }
         }
-        std::fs::copy(&blob, &out)
+        std::fs::copy(&blob, out)
             .with_context(|| format!("copy {} -> {}", blob.display(), out.display()))?;
         println!("wrote {}", out.display());
         return Ok(0);
@@ -1051,8 +1455,32 @@ fn spec_from_sif_bytes(bytes: &[u8], cid: &str) -> Result<String> {
     String::from_utf8(raw).context("spec label is not UTF-8")
 }
 
+fn fetch_origin_rel(
+    origin: &str,
+    resolved_cid: Option<&str>,
+    is_directory: bool,
+    rel: &str,
+) -> Option<Vec<u8>> {
+    if !is_directory {
+        return None;
+    }
+    let rel = rel.trim_start_matches('/');
+    if let Some(cid) = resolved_cid {
+        let path = format!("{}/{}", cid.trim_end_matches('/'), rel);
+        if let Ok(bytes) = super::ipfs::cat_path_or_gateway(&path) {
+            return Some(bytes);
+        }
+    }
+    if let Some(name) = origin.strip_prefix("ipns://") {
+        if let Ok(bytes) = super::ipfs::fetch_ipns_file(name, rel, super::ipfs::default_timeout()) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
 fn show_ipfs(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
-    let index = read_index_from(origin)?;
+    let (index, resolved_cid, is_directory) = read_index_remote(origin)?;
     let p = index
         .packages
         .get(pkg)
@@ -1070,15 +1498,44 @@ fn show_ipfs(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
                 ver
             );
         }
-        let cid = ipfs_cid_for(v, pkg, ver)?;
-        let bytes = super::ipfs::cat_or_gateway(cid)
-            .with_context(|| format!("ipfs cat {} (sif for {}:{})", cid, pkg, ver))?;
+        let blob_rel = if v.sif_sha256.len() >= 2 {
+            Some(format!(
+                "blobs/sha256/{}/{}",
+                &v.sif_sha256[..2],
+                &v.sif_sha256[2..]
+            ))
+        } else {
+            None
+        };
+        let bytes = match v.ipfs_cid.as_deref().filter(|c| !c.is_empty()) {
+            Some(cid) => super::ipfs::cat_or_gateway(cid)
+                .or_else(|e| {
+                    blob_rel
+                        .as_deref()
+                        .and_then(|rel| {
+                            fetch_origin_rel(origin, resolved_cid.as_deref(), is_directory, rel)
+                        })
+                        .ok_or(e)
+                })
+                .with_context(|| format!("ipfs cat {} (sif for {}:{})", cid, pkg, ver))?,
+            None => match blob_rel.as_deref().and_then(|rel| {
+                fetch_origin_rel(origin, resolved_cid.as_deref(), is_directory, rel)
+            }) {
+                Some(bytes) => bytes,
+                None => {
+                    ipfs_cid_for(v, pkg, ver)?;
+                    unreachable!("ipfs_cid_for returned Ok for None ipfs_cid")
+                }
+            },
+        };
+        if let Some(cid) = v.ipfs_cid.as_deref().filter(|c| !c.is_empty()) {
+            maybe_seed_received(origin, &[cid.to_string()]);
+        }
         if !a.no_verify {
             let actual = util::sha256_hex(&bytes);
             if actual != v.sif_sha256 {
                 bail!(
-                    "blob {} sha256 mismatch: expected {}, got {}",
-                    cid,
+                    "blob sha256 mismatch: expected {}, got {}",
                     v.sif_sha256,
                     actual
                 );
@@ -1090,10 +1547,31 @@ fn show_ipfs(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
     }
 
     if a.spec {
+        let spec_rel = format!("packages/{}/{}/spec.appspec", pkg, ver);
+        if let Some(bytes) =
+            fetch_origin_rel(origin, resolved_cid.as_deref(), is_directory, &spec_rel)
+        {
+            if !a.no_verify {
+                let actual = util::sha256_hex(&bytes);
+                if actual != v.spec_sha256 {
+                    bail!(
+                        "spec sha256 mismatch for {}:{}: expected {}, got {}",
+                        pkg,
+                        ver,
+                        v.spec_sha256,
+                        actual
+                    );
+                }
+            }
+            let text = String::from_utf8(bytes).context("spec.appspec is not UTF-8")?;
+            print!("{}", text);
+            return Ok(0);
+        }
         if v.kind == meta::PackageKind::Bundle {
             let cid = ipfs_cid_for(v, pkg, ver)?;
             let bytes = super::ipfs::cat_or_gateway(cid)
                 .with_context(|| format!("ipfs cat {} (bundle spec for {}:{})", cid, pkg, ver))?;
+            maybe_seed_received(origin, &[cid.to_string()]);
             if !a.no_verify {
                 let actual = util::sha256_hex(&bytes);
                 if actual != v.spec_sha256 {
@@ -1112,6 +1590,7 @@ fn show_ipfs(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
         let cid = ipfs_cid_for(v, pkg, ver)?;
         let bytes = super::ipfs::cat_or_gateway(cid)
             .with_context(|| format!("ipfs cat {} (sif for {}:{})", cid, pkg, ver))?;
+        maybe_seed_received(origin, &[cid.to_string()]);
         let spec = spec_from_sif_bytes(&bytes, cid)?;
         if !a.no_verify {
             let actual = util::sha256_hex(spec.as_bytes());
@@ -1126,6 +1605,19 @@ fn show_ipfs(origin: &str, pkg: &str, ver: &str, a: &ShowArgs) -> Result<i32> {
             }
         }
         print!("{}", spec);
+        return Ok(0);
+    }
+
+    let meta_rel = format!("packages/{}/{}/meta.json", pkg, ver);
+    if let Some(bytes) = fetch_origin_rel(origin, resolved_cid.as_deref(), is_directory, &meta_rel)
+    {
+        let m: meta::MetaV1 = serde_json::from_slice(&bytes)
+            .with_context(|| format!("parsing meta.json from {}", origin))?;
+        if a.json {
+            println!("{}", serde_json::to_string_pretty(&m)?);
+        } else {
+            print_meta_fields(&m);
+        }
         return Ok(0);
     }
 
@@ -1343,9 +1835,7 @@ fn resolve_push_dest(a: &PushArgs) -> Result<(String, Option<String>)> {
             .profile(pname)
             .ok_or_else(|| anyhow!("unknown profile `{}`", pname))?;
         let url = p
-            .source
-            .url
-            .clone()
+            .first_url()
             .ok_or_else(|| anyhow!("profile `{}` has no url", pname))?;
         return Ok((url, Some(pname.clone())));
     }
@@ -1356,7 +1846,7 @@ fn resolve_push_dest(a: &PushArgs) -> Result<(String, Option<String>)> {
             }
             if let Ok((_, cc)) = config::find_client_config(None) {
                 if let Some(p) = cc.profile(&v) {
-                    if let Some(url) = &p.source.url {
+                    if let Some(url) = p.first_url() {
                         return Ok((url.clone(), Some(v)));
                     }
                 }
@@ -1366,7 +1856,7 @@ fn resolve_push_dest(a: &PushArgs) -> Result<(String, Option<String>)> {
     if let Ok((_, cc)) = config::find_client_config(None) {
         if let Some(def) = &cc.default {
             if let Some(p) = cc.profile(def) {
-                if let Some(url) = &p.source.url {
+                if let Some(url) = p.first_url() {
                     return Ok((url.clone(), Some(def.clone())));
                 }
             }
@@ -1426,6 +1916,12 @@ pub struct PullArgs {
     pub allow_unsigned: bool,
     #[arg(long)]
     pub via: Option<String>,
+    /// Разрешить сделать полученный из IPFS/IPNS пакет доступным через локальный kubo (pin + provide)
+    #[arg(long, alias = "share", conflicts_with = "no_share_ipfs")]
+    pub share_ipfs: bool,
+    /// Не предлагать и не шарить полученный из IPFS пакет
+    #[arg(long, conflicts_with = "share_ipfs")]
+    pub no_share_ipfs: bool,
     /// Destination repo (alias: --to)
     #[arg(long, alias = "to")]
     pub root: Option<PathBuf>,
@@ -1467,6 +1963,7 @@ pub fn pull(a: PullArgs) -> Result<i32> {
             sif_out: a.sif_out,
             trusted_key: a.trusted_key,
             allow_unsigned: a.allow_unsigned,
+            share_consent: super::share::consent_from_flags(a.share_ipfs, a.no_share_ipfs),
         },
     )?;
     Ok(0)
@@ -1578,9 +2075,12 @@ pub fn sign(a: SignArgs) -> Result<i32> {
 pub struct VerifyArgs {
     #[arg(long)]
     pub pubkey: Option<PathBuf>,
-    /// Path to a local repo, or ipns://NAME / ipfs://CID (alias: --repo)
+    /// Path to a local repo, or ipns://NAME / ipfs://CID (repeatable; alias: --repo)
     #[arg(long, alias = "repo")]
-    pub root: Option<PathBuf>,
+    pub root: Vec<PathBuf>,
+    /// Показать трассу источников в stderr
+    #[arg(long)]
+    pub trace: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1603,31 +2103,63 @@ pub struct PinArgs {
     pub root: Option<PathBuf>,
 }
 
-pub fn verify(a: VerifyArgs) -> Result<i32> {
-    let origin = resolve_origin(&a.root)?;
-    let index_text = read_index_text_from(&origin)?;
-
+fn verify_one(origin: &str, a: &VerifyArgs) -> Result<()> {
+    let index_text = read_index_text_from(origin)?;
     let pubkey = if let Some(p) = &a.pubkey {
         let s = std::fs::read_to_string(p)
             .with_context(|| format!("reading pubkey {}", p.display()))?;
         super::sign::parse_pubkey(s.trim())?
-    } else if is_remote_origin(&origin) {
+    } else if is_remote_origin(origin) {
         bail!(
             "no public key: pass --pubkey PATH \
              (remote `{}` does not expose [signing].pubkey)",
             origin
         );
     } else {
-        let root = layout::RepoRoot::open(Path::new(&origin))?;
+        let root = layout::RepoRoot::open(Path::new(origin))?;
         let s = root.config.signing.pubkey.clone();
         if s.is_empty() {
             bail!("no public key: pass --pubkey PATH or set [signing].pubkey in server config");
         }
         super::sign::parse_pubkey(&s)?
     };
-
     super::sign::verify_index(&index_text, &pubkey)?;
-    println!("verify: OK");
+    Ok(())
+}
+
+pub fn verify(a: VerifyArgs) -> Result<i32> {
+    let origins = resolve_origins(&a.root)?;
+    if origins.len() == 1 {
+        verify_one(&origins[0], &a)?;
+        println!("verify: OK");
+        return Ok(0);
+    }
+    let mut errors = Vec::new();
+    for origin in &origins {
+        match verify_one(origin, &a) {
+            Ok(()) => {
+                println!("verify: OK {}", origin);
+                if a.trace {
+                    eprintln!("[verify] {origin}: ok");
+                }
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                if a.trace {
+                    eprintln!("[verify] {origin}: failed: {msg}");
+                }
+                errors.push(format!("{origin}: {msg}"));
+            }
+        }
+    }
+    if !errors.is_empty() {
+        bail!(
+            "verify failed for {} source(s):\n  - {}",
+            errors.len(),
+            errors.join("\n  - ")
+        );
+    }
+    println!("verify: OK ({} sources)", origins.len());
     Ok(0)
 }
 
@@ -1674,6 +2206,211 @@ pub struct ResolveArgs {
     /// Показать трассу попыток (cache / local ipfs / gateways) в stderr.
     #[arg(long)]
     pub trace: bool,
+    /// Локальный repo/root для выбора `[ipfs]` backend (alias: --repo)
+    #[arg(long, alias = "repo")]
+    pub root: Option<PathBuf>,
+    /// Путь к `repo-server.toml` для выбора `[ipfs]` backend
+    #[arg(short = 'c', long = "config", alias = "server-config")]
+    pub server_config: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct ShareArgs {
+    pub package_version: String,
+    /// Локальный репозиторий (alias: --repo)
+    #[arg(long, alias = "repo")]
+    pub root: Option<PathBuf>,
+}
+
+pub fn share_cmd(a: ShareArgs) -> Result<i32> {
+    let root = require_local_root(a.root, None, "share")?;
+    let (name, ver) = split_pv(&a.package_version)?;
+    let _ = super::share::share_package(
+        &root,
+        &name,
+        &ver,
+        "local repository",
+        &[],
+        super::share::ShareConsent::Yes,
+    )?;
+    Ok(0)
+}
+
+#[derive(Debug, Subcommand)]
+pub enum IpfsCommand {
+    /// Показать идентификатор/состояние IPFS backend
+    Id(IpfsIdArgs),
+    /// GC встроенного blockstore (pinned блоки сохраняются)
+    Gc(IpfsGcArgs),
+    /// Сгенерировать (или найти) IPNS-ключ встроенного backend
+    Keygen(IpfsKeygenArgs),
+    /// Экспортировать блоки в CARv1 (для миграции)
+    ExportCar(IpfsExportCarArgs),
+    /// Импортировать блоки из CARv1 (для миграции)
+    ImportCar(IpfsImportCarArgs),
+    /// Read-only HTTP gateway (loopback TCP или Unix socket)
+    Gateway(IpfsGatewayArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct IpfsIdArgs {
+    /// Локальный repo/root (alias: --repo)
+    #[arg(long, alias = "repo")]
+    pub root: Option<PathBuf>,
+    #[arg(short = 'c', long = "config", alias = "server-config")]
+    pub server_config: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct IpfsGcArgs {
+    #[arg(long)]
+    pub dry_run: bool,
+    #[arg(long, alias = "repo")]
+    pub root: Option<PathBuf>,
+    #[arg(short = 'c', long = "config", alias = "server-config")]
+    pub server_config: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct IpfsKeygenArgs {
+    pub name: String,
+    #[arg(long, alias = "repo")]
+    pub root: Option<PathBuf>,
+    #[arg(short = 'c', long = "config", alias = "server-config")]
+    pub server_config: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct IpfsExportCarArgs {
+    pub path: PathBuf,
+    /// Корневой CID (repeatable). По умолчанию — все pinned CID;
+    /// если pinned нет — экспортируются все блоки.
+    #[arg(long = "cid")]
+    pub cids: Vec<String>,
+    #[arg(long, alias = "repo")]
+    pub root: Option<PathBuf>,
+    #[arg(short = 'c', long = "config", alias = "server-config")]
+    pub server_config: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct IpfsImportCarArgs {
+    pub path: PathBuf,
+    /// Не пиннить roots из CAR.
+    #[arg(long)]
+    pub no_pin_roots: bool,
+    #[arg(long, alias = "repo")]
+    pub root: Option<PathBuf>,
+    #[arg(short = 'c', long = "config", alias = "server-config")]
+    pub server_config: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct IpfsGatewayArgs {
+    /// Loopback TCP-адрес (default 127.0.0.1:8844). Публичные адреса запрещены.
+    #[arg(long, conflicts_with = "unix")]
+    pub listen: Option<String>,
+    /// Unix socket (вместо TCP)
+    #[arg(long, conflicts_with = "listen")]
+    pub unix: Option<PathBuf>,
+    #[arg(long, alias = "repo")]
+    pub root: Option<PathBuf>,
+    #[arg(short = 'c', long = "config", alias = "server-config")]
+    pub server_config: Option<PathBuf>,
+}
+
+fn ipfs_backend_from_args(
+    root: Option<PathBuf>,
+    server_config: Option<PathBuf>,
+) -> Result<super::ipfs::Backend> {
+    if root.is_some() || server_config.is_some() {
+        let r = open_root(root, server_config)?;
+        return super::ipfs::backend_for_root(&r);
+    }
+    if let Ok((_, cfg)) = config::find_server_config(None) {
+        if cfg.ipfs.backend.as_deref() == Some("embedded") || cfg.ipfs.store.is_some() {
+            return super::ipfs::backend_from_config(&cfg.ipfs);
+        }
+    }
+    Ok(super::ipfs::backend_from_env())
+}
+
+fn embedded_store_from_args(
+    root: Option<PathBuf>,
+    server_config: Option<PathBuf>,
+    cmd: &str,
+) -> Result<super::ipfs_embedded::EmbeddedStore> {
+    let backend = ipfs_backend_from_args(root, server_config)?;
+    match backend.embedded_store() {
+        Some(s) => Ok(s.clone()),
+        None => bail!(
+            "`repo ipfs {}` requires `[ipfs] backend = \"embedded\"` \
+             (or APPSPEC_IPFS_BACKEND=embedded)",
+            cmd
+        ),
+    }
+}
+
+pub fn ipfs(cmd: IpfsCommand) -> Result<i32> {
+    match cmd {
+        IpfsCommand::Id(a) => {
+            let backend = ipfs_backend_from_args(a.root, a.server_config)?;
+            println!("{}", backend.id()?);
+            Ok(0)
+        }
+        IpfsCommand::Gc(a) => {
+            let backend = ipfs_backend_from_args(a.root, a.server_config)?;
+            if backend.embedded_store().is_none() {
+                bail!(
+                    "`repo ipfs gc` requires `[ipfs] backend = \"embedded\"` \
+                     (or APPSPEC_IPFS_BACKEND=embedded)"
+                );
+            }
+            let stats = backend.gc(a.dry_run)?;
+            println!(
+                "gc{}: pinned {}, kept {}, removed {}",
+                if a.dry_run { " (dry-run)" } else { "" },
+                stats.pinned,
+                stats.kept,
+                stats.removed
+            );
+            Ok(0)
+        }
+        IpfsCommand::Keygen(a) => {
+            let store = embedded_store_from_args(a.root, a.server_config, "keygen")?;
+            let name = store.keygen(&a.name)?;
+            println!("{}", name);
+            Ok(0)
+        }
+        IpfsCommand::ExportCar(a) => {
+            let store = embedded_store_from_args(a.root, a.server_config, "export-car")?;
+            let n = store.export_car(&a.path, &a.cids)?;
+            println!("exported: {} block(s) -> {}", n, a.path.display());
+            Ok(0)
+        }
+        IpfsCommand::ImportCar(a) => {
+            let store = embedded_store_from_args(a.root, a.server_config, "import-car")?;
+            let stats = store.import_car(&a.path, !a.no_pin_roots)?;
+            println!(
+                "imported: {} block(s), {} root(s), {} newly pinned",
+                stats.blocks,
+                stats.roots.len(),
+                stats.pinned
+            );
+            Ok(0)
+        }
+        IpfsCommand::Gateway(a) => {
+            let store = embedded_store_from_args(a.root, a.server_config, "gateway")?;
+            if let Some(sock) = a.unix {
+                super::ipfs_gateway::serve_unix(store, &sock)?;
+            } else {
+                let listen = a.listen.as_deref().unwrap_or("127.0.0.1:8844");
+                let addr = super::ipfs_gateway::parse_loopback_listen(listen)?;
+                super::ipfs_gateway::serve_tcp(store, addr)?;
+            }
+            Ok(0)
+        }
+    }
 }
 
 pub fn pin_cmd(a: PinArgs) -> Result<i32> {
@@ -1710,6 +2447,7 @@ pub fn pin_cmd(a: PinArgs) -> Result<i32> {
 
 pub fn publish_index(a: PublishIndexArgs) -> Result<i32> {
     let root = require_local_root(a.root, a.server_config, "publish-index")?;
+    let backend = super::ipfs::backend_for_root(&root)?;
     let index_path = root.index_path();
     if !index_path.is_file() {
         bail!("index.json missing at {}", index_path.display());
@@ -1835,7 +2573,7 @@ pub fn publish_index(a: PublishIndexArgs) -> Result<i32> {
     if !a.quiet && pin_index && !a.pin {
         eprintln!("info: index will be pinned (--ipns/--pin-all)");
     }
-    let cid = super::ipfs::add_file(&index_path, pin_index)?;
+    let cid = backend.add_file(&index_path, pin_index, 600)?;
     super::ipfs::validate_cid(&cid)?;
 
     let cid_path = root.path.join("ipfs-index.cid");
@@ -1848,7 +2586,8 @@ pub fn publish_index(a: PublishIndexArgs) -> Result<i32> {
             .ipns_key
             .as_ref()
             .expect("validated above: want_ipns => ipns_key is Some");
-        let ipns_name = super::ipfs::name_publish(key, &cid)
+        let ipns_name = backend
+            .name_publish(key, &cid)
             .with_context(|| format!("ipfs name publish (key={})", key))?;
 
         match &root.server_config_path {
@@ -1890,7 +2629,19 @@ pub fn resolve(a: ResolveArgs) -> Result<i32> {
     } else {
         a.timeout_secs
     };
-    let (cid, trace) = super::ipfs::name_resolve_trace(&a.ipns_name, timeout)?;
+    let backend = if a.root.is_some() || a.server_config.is_some() {
+        let root = open_root(a.root, a.server_config)?;
+        super::ipfs::backend_for_root(&root)?
+    } else if let Ok((_, cfg)) = config::find_server_config(None) {
+        if cfg.ipfs.backend.as_deref() == Some("embedded") || cfg.ipfs.store.is_some() {
+            super::ipfs::backend_from_config(&cfg.ipfs)?
+        } else {
+            super::ipfs::backend_from_env()
+        }
+    } else {
+        super::ipfs::backend_from_env()
+    };
+    let (cid, trace) = super::ipfs::name_resolve_trace_with(&backend, &a.ipns_name, timeout)?;
     if a.trace {
         for line in &trace {
             eprintln!("[ipns] {}", line);
@@ -2323,8 +3074,8 @@ fn build_source_table(a: &ClientInitArgs) -> Result<config::RepoSourceTable> {
         table.path = Some(config::expand_user_path(p));
     }
     if let Some(u) = url {
-        if !u.starts_with("http://") && !u.starts_with("https://") {
-            bail!("--source-url must start with http:// or https://, got `{u}`");
+        if !super::overlay::is_profile_url(u) {
+            bail!("--source-url must be http://, https://, ygg:// or mycelium://, got `{u}`");
         }
         table.url = Some(u.clone());
     }
@@ -2348,6 +3099,7 @@ fn client_init(a: ClientInitArgs) -> Result<i32> {
     let profile = config::RepoProfile {
         name: a.profile.clone(),
         source,
+        sources: Vec::new(),
         token,
         proxy: None,
         trusted_keys: Vec::new(),
@@ -2364,6 +3116,7 @@ fn client_init(a: ClientInitArgs) -> Result<i32> {
                     schema: config::CONFIG_SCHEMA,
                     default: None,
                     repos: Vec::new(),
+                    share: None,
                 },
             ),
         }
@@ -2397,10 +3150,11 @@ fn client_ls(a: ClientLsArgs) -> Result<i32> {
         println!("  default: {}", d);
     }
     for r in &cfg.repos {
+        let origins: Vec<String> = r.source_list().iter().map(|s| s.origin()).collect();
         println!(
             "  {:<20}  {}{}",
             r.name,
-            r.source.origin(),
+            origins.join(", "),
             if r.token.is_some() { "  [token]" } else { "" }
         );
     }

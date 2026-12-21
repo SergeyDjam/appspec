@@ -13,6 +13,11 @@ This directory contains the spec-driven contract for the `appspec-mcp` change.
 - `changes/add-appspec-storefront/` — static storefront (`appspec site`) change:
   - `proposal.md`, `design.md`, `tasks.md` T0–T13;
   - `specs/<capability>/spec.md` — 9 capability specs.
+- `changes/add-ipfs-p2p-node/` — backlog: pure-Rust IPFS/IPNS P2P node
+  (libp2p, Bitswap, Kademlia/DHT, standard IPNS records):
+  - `proposal.md` — ТЗ и acceptance criteria;
+  - `design.md` — архитектура и решения;
+  - `tasks.md` — план фаз T0–T7.
 
 Full human-readable MCP plan:
 `/config/legacy/home/.opencode/plan/appspec-mcp-plan.md`.

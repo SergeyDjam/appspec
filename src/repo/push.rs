@@ -13,6 +13,7 @@ pub struct PushOutcome {
 }
 
 pub fn push_one(sif: &Path, server_url: &str, token: &str) -> Result<PushOutcome> {
+    let server_url = super::overlay::normalize_http_url(server_url)?;
     let body = std::fs::read(sif).with_context(|| format!("reading {}", sif.display()))?;
     let sha = sha256_file(sif)?;
 

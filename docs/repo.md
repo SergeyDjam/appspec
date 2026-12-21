@@ -199,6 +199,31 @@ appspec repo pull pkg:1.0.0-1 --via ipfs      # из локального инд
 appspec repo pull pkg:1.0.0-1 --from ipfs://<index-cid>   # федерация
 ```
 
+### Overlay-сети: Yggdrasil / Mycelium
+
+Клиент принимает overlay-схемы в `--from`, `--repo`/`--root` (read/show/
+verify), профилях `source.url` и `$APPSPEC_REPO`:
+
+```sh
+appspec repo ls   --repo ygg://[200:abcd::1]:8844/repo
+appspec repo pull foo:1.0-1 --from mycelium://[4xx:abcd::1]:8844/repo
+appspec repo push --to ygg://[200:abcd::1]:8844 /path/foo.sif
+```
+
+- `ygg://[ipv6][:port]/path` (алиас `yggdrasil://`) и
+  `mycelium://[ipv6][:port]/path` — это обычный HTTP по маршрутизируемому
+  IPv6; схема нормализуется в `http://[ipv6]:port/path`, подпись/`trusted_keys`
+  проверяются так же, как для HTTP.
+- Сервер может слушать overlay-IPv6 напрямую:
+  ```sh
+  appspec repo serve --root /srv/repo --listen 'ygg://[200:abcd::1]:8844'
+  appspec repo serve --root /srv/repo --listen '[200:abcd::1]:8844'
+  ```
+  Вывод: `listening on http://[200:abcd::1]:8844 (ygg://...)`.
+- `onion://` и `i2p://` пока возвращают явную ошибку о необходимости
+  SOCKS5/HTTP proxy (proxy в профилях и Tor/I2P transport — следующий этап).
+- IPv6 в HTTP-клиентах поддерживается в скобочной форме (`[::1]`).
+
 ### OCI export
 
 ```sh
@@ -343,7 +368,10 @@ spec_sha256 = "a1b2c3…"
 | `APPSPEC_APPTAINER`, `APPSPEC_IPFS`, `APPSPEC_ORAS` | Моки для тестов |
 ## Ограничения v1
 
-- HTTP только, без TLS. Используйте reverse proxy.
+- Repo HTTP-клиент (`--from`, `repo ls/show/verify`, push) — только `http://`
+  (плюс overlay-схемы `ygg://`/`mycelium://`, которые сводятся к HTTP по IPv6);
+  для HTTPS/Tor/I2P используйте reverse proxy. `onion://`/`i2p://` требуют
+  proxy и пока не реализованы.
 - Chunked/keep-alive/HTTP2 не поддерживаются.
 - Multi-arch: `name:ver-release` без `--arch` при коллизии — ошибка
   `ambiguous` (в v2 — `versions[ver][arch]`).
@@ -373,17 +401,28 @@ IPNS — mutable-имя репозитория. В отличие от `ipfs://<
 
 ```toml
 [ipfs]
+backend   = "external"              # external (kubo CLI) | embedded (offline)
 pin       = true
-ipns_key  = "appspec-corp"          # имя в `ipfs key list`
+ipns_key  = "appspec-corp"          # имя в `ipfs key list` / ключ embedded
 ipns_name = "k51qzi5uqu5d..."       # кеш, обновляется при publish
+# store   = "/var/lib/appspec/ipfs" # каталог данных embedded backend
 ```
 
-- `ipns_key` — имя ключа в локальном `ipfs` keystore. Создать ключ:
+- `backend` — `external` (по умолчанию, `ipfs` CLI) или `embedded`
+  (встроенный offline blockstore, см. ниже);
+- `store` — каталог встроенного backend; по умолчанию
+  `$APPSPEC_IPFS_STORE` → `$XDG_DATA_HOME/appspec/ipfs` →
+  `$HOME/.local/share/appspec/ipfs`;
+- `ipns_key` — имя ключа в локальном `ipfs` keystore (для external) или
+  ключ в `<store>/keys/` (для embedded). Для external создать ключ:
   ```sh
   ipfs key gen appspec-corp
   ```
+  Для embedded ключ создаётся автоматически при первом `publish --ipns`
+  (или явно `appspec repo ipfs keygen appspec-corp`);
 - `ipns_name` — производное от pubkey ключа. Кешируется в config для
-  отображения; источник истины — DHT.
+  отображения; источник истины — DHT (external) или локальные подписанные
+  записи `<store>/ipns.json` (embedded).
 
 IPNS-ключ и signing-ключ по умолчанию **независимы**:
 
@@ -500,10 +539,13 @@ ipns_key = "appspec-corp"
 
 1. кэш resolved CID (`APPSPEC_IPNS_CACHE_TTL`, по умолчанию 60с; `0` отключает
    кэш вместе с negative cache);
-2. локальный `ipfs name resolve` / `ipfs cat` (таймаут `APPSPEC_IPNS_TIMEOUT`,
-   по умолчанию 30с; negative cache `APPSPEC_IPNS_NEGATIVE_TTL`, 10с);
+2. активный backend: локальный `ipfs name resolve` / `ipfs cat` (external)
+   или встроенный blockstore/IPNS-записи (embedded); таймаут
+   `APPSPEC_IPNS_TIMEOUT`, по умолчанию 30с; negative cache
+   `APPSPEC_IPNS_NEGATIVE_TTL`, 10с;
 3. HTTP IPNS/ipfs gateways из `APPSPEC_IPNS_GATEWAY` (список через запятую):
-   `/api/v0/name/resolve?arg=<name>` (POST/GET), затем `/ipfs/<cid>` и
+   `/api/v0/name/resolve?arg=<name>` (POST/GET), затем `/ipfs/<cid>/index.json`
+   (directory CID) или `/ipfs/<cid>` (raw index CID), а также
    `/ipns/<name>/index.json` / `/ipns/<name>`;
 4. проверка подписи индекса, затем `ipfs_cid` → SIF/манифест, проверка
    `sif_sha256` и запись в локальный репозиторий (`--root`).
@@ -514,10 +556,208 @@ ipns_key = "appspec-corp"
 `$XDG_CACHE_HOME/appspec/ipns`.
 
 **Read-команды** (`ls`, `search`, `verify`, `show`) поддерживают `--root
-ipns://NAME` и `--root ipfs://CID`. `show` строит метаданные из `index.json`;
-для `--spec` и `--sif` используется `ipfs_cid` версии (`--spec` для SIF
-извлекает спеку из SIF-лейблов, для bundle читает сам bundle-blob). Если
-`ipfs_cid` нет — сначала `appspec repo pin` / публикация с `--pin-all`.
+ipns://NAME` и `--root ipfs://CID`. Поддерживаются оба вида IPFS-источника:
+
+- **directory CID** (репозиторий опубликован деревом): индекс читается из
+  `<cid>/index.json`; `show` берёт настоящий `packages/<pkg>/<ver>/meta.json`
+  и `spec.appspec` из дерева, `--sif` при отсутствии `ipfs_cid` — блоб из
+  `blobs/sha256/<ab>/<rest>`. Для IPNS, указывающего на directory CID,
+  файлы читаются из `<resolved-cid>/<path>`, а при прямом gateway fallback —
+  из `/ipns/<name>/<path>`;
+- **raw index CID**: индекс читается из `<cid>`, `show` синтезирует метаданные
+  из `index.json`, а `--spec`/`--sif` используют `ipfs_cid` версии (`--spec`
+  для SIF извлекает спеку из SIF-лейблов, для bundle читает сам bundle-blob).
+
+Если дерево не содержит `meta.json`/`spec.appspec` (или источник — raw index
+CID), `show` откатывается на синтез метаданных из индекса и SIF-label/bundle
+spec. Если при этом нужен `--spec`/`--sif`, а `ipfs_cid` нет — сначала
+`appspec repo pin` / публикация с `--pin-all`.
+
+### Встроенный IPFS (offline)
+
+Встроенный backend работает без `ipfs` binary и без запущенного kubo:
+
+```toml
+# repo-server.toml
+[ipfs]
+backend  = "embedded"
+store    = "/var/lib/appspec/ipfs"   # необязательно
+ipns_key = "appspec-corp"            # ключ создаётся автоматически
+# Опционально: сетевой доступ к allowlist HTTP(S)-пирам (по умолчанию offline)
+# network = "http"
+# peers   = ["http://127.0.0.1:8844"]
+```
+
+Переопределение через env: `APPSPEC_IPFS_BACKEND=embedded`,
+`APPSPEC_IPFS_STORE=/path`, `APPSPEC_IPFS_NETWORK=http`,
+`APPSPEC_IPFS_PEERS=http://peer1,https://peer2` (нужно для read-команд
+`ls`/`search`/`show` и `repo resolve` без `--root`/`--config`).
+
+```sh
+appspec repo pin --root /srv/repo
+appspec repo publish --ipns --pin-all --config repo-server.toml
+appspec repo resolve --config repo-server.toml k51...
+appspec repo pull pkg:1.0.0-1 --from ipns://k51... --root /srv/sink
+```
+
+- Blockstore: CIDv1 raw/sha2-256 для файлов ≤ 256 KiB и dag-pb UnixFS
+  (chunker 256 KiB, raw-leaves, balanced) для больших файлов.
+- `repo pin` / `publish --pin-all` добавляют блобы и индекс в blockstore и
+  пишут `ipfs_cid`; `repo ipfs gc` удаляет только недостижимые из pinned
+  CID блоки.
+- IPNS: ed25519-ключи в `<store>/keys/<name>.key` (0600), подписанные
+  локальные записи в `<store>/ipns.json`; `name resolve` работает по
+  `k51…`-имени или по имени ключа.
+- По умолчанию backend **offline**: не использует DHT/Bitswap; неизвестный
+  блок или IPNS-имя — ошибка `not found locally`. Gateway fallback
+  (`APPSPEC_IPNS_GATEWAY`) по-прежнему работает как резерв для read-команд.
+- **Opt-in HTTP-пиры (allowlist):** при `network = "http"` и непустом
+  `peers` недостающие блоки загружаются с перечисленных пиров
+  (`/ipfs/<cid>`) с обязательной проверкой sha256 по CID, а неизвестные
+  IPNS-имена резолвятся через `/api/v0/name/resolve`; полученные блоки
+  кэшируются в `<store>/blocks`. Пиры из allowlist обходятся по порядку;
+  без `network = "http"` и `peers` сеть не используется. `peers` без
+  `network = "http"` и `network = "http"` без `peers` — ошибка валидации.
+- Отдельный каталог `<store>` и отсутствие публичного HTTP API по умолчанию.
+
+Служебные команды:
+
+| Команда | Что делает |
+|---|---|
+| `repo ipfs id [--config PATH]` | состояние backend/blockstore |
+| `repo ipfs gc [--dry-run]` | GC blockstore (pinned сохраняются) |
+| `repo ipfs keygen NAME` | сгенерировать/показать IPNS-ключ и его `k51…` |
+| `repo ipfs export-car FILE [--cid CID]…` | экспорт pinned (или всех) блоков в CARv1 |
+| `repo ipfs import-car FILE [--no-pin-roots]` | импорт CARv1 и пиннинг roots |
+| `repo ipfs gateway [--listen ADDR \| --unix PATH]` | read-only HTTP gateway (loopback/Unix only) |
+
+Read-only gateway:
+
+```sh
+appspec repo ipfs gateway --listen 127.0.0.1:8844 --config repo-server.toml
+appspec repo ipfs gateway --unix /run/appspec-ipfs.sock --config repo-server.toml
+# клиент без локального ipfs:
+APPSPEC_IPNS_GATEWAY=http://127.0.0.1:8844 appspec repo ls --repo ipns://k51...
+```
+
+- TCP только loopback (`127.0.0.1`, `::1`, `localhost`); `0.0.0.0`, `::` и
+  любые внешние адреса отклоняются. Для Unix-сокета права `0600`.
+- Только чтение: `GET /ipfs/<cid>`, `GET /ipns/<name>` и
+  `/ipns/<name>/index.json`, `GET|POST /api/v0/name/resolve?arg=<name>`
+  (`{"Path":"/ipfs/<cid>"}`). Остальные методы/пути — `404`/`405`.
+- Формат путей совместим с gateway fallback клиента `appspec`.
+
+Миграция external → embedded через CAR:
+
+```sh
+ipfs dag export <root-index-cid> > repo.car   # из kubo
+appspec repo ipfs import-car repo.car --config embedded-server.toml
+# либо экспорт из appspec embedded и импорт в другой store
+appspec repo ipfs export-car repo.car --config old-server.toml
+```
+
+## Федерация источников
+
+Read-команды принимают несколько `--repo`/`--root` (и профиль с
+`[[repos.sources]]`):
+
+```sh
+appspec repo ls     --repo /srv/repo --repo ipns://k51...
+appspec search foo  --repo http://a:8080 --repo ipns://k51...
+appspec show foo:1.0-1 --repo /srv/repo --repo http://b:8080 --json
+appspec repo verify --repo /srv/repo --repo http://b:8080 --pubkey pub.txt
+```
+
+Слияние:
+
+- пакеты и версии объединяются по имени / `version-release`;
+- одинаковый artifact sha256 — дедупликация, в JSON у версии появляется
+  `sources: [...]`;
+- одинаковый `version-release` с разным sha256 — **побеждает первый
+  источник** по порядку, в stderr warning, в JSON — `conflicts: [...]`;
+  с `--strict` это ошибка;
+- ошибка одного источника — warning и продолжение, если остальные
+  загрузились; если не загрузился ни один — агрегированная ошибка;
+- `--json` для `ls`/`search` в multi-source режиме добавляет `sources` и
+  `conflicts`; одиночный источник сохраняет прежний формат;
+- `show` выбирает версию из первого источника, где она есть, и читает
+  `--spec`/`--sif` именно из него;
+- `verify` проверяет каждый источник отдельно и падает, если хотя бы один
+  не прошёл;
+- `--trace` печатает в stderr статус каждого источника и выбранный источник
+  для `show`.
+
+### Клиентский seed полученных из IPFS блоков/индексов (share on/off)
+
+Важно разделять роли:
+
+- **Клиент** только получает пакеты из настроенных источников репозиториев.
+  Он не может публиковать что-либо в чужой репозиторий (`index.json`,
+  `meta.json`, пакеты). С разрешения пользователя клиент может **раздавать
+  уже полученное** — как `ipfs pin <cid>`/seed в торренте: закрепить в своём
+  kubo и анонсировать provider-записи для полученных блоков, индексов
+  репозитория и метаданных.
+- **Администратор репозитория** — только он публикует/изменяет содержимое
+  репозитория (`repo add`, `repo publish --ipns --pin-all`, HTTP `push` с
+  токеном). Клиентский share не пишет в `<repo>` и не меняет `index.json`.
+
+Переключатель — клиентский `repos.toml` (не `repo-server.toml`):
+```toml
+# repos.toml
+schema = 1
+share = "on"      # on / true / off / false / ask  (default off)
+# share = true    # TOML bool тоже принимается
+```
+- `on` / `true`: **автоматический seed** всего полученного из сети:
+  root index/directory CID, метаданные/артефакты пакета (SIF, bundle,
+  manifest, зависимости bundle), а также blob-ы, полученные в `show --sif`/
+  `show --spec`.
+- `off` / `false`: выключено (по умолчанию).
+- `ask`: на TTY спросить `[y/N]` (default `N`); non-TTY — не шарить.
+- `APPSPEC_IPFS_SHARE=on|off|true|false|ask` переопределяет `repos.toml`.
+- Явные CLI-флаги `--share-ipfs` (alias `--share`) = on, `--no-share-ipfs` =
+  off переопределяют env и конфиг (`pull`, `run`, `install`):
+  ```sh
+  appspec repo pull demo:1.0-1 --from ipns://k51... --share-ipfs
+  appspec run demo --from ipns://k51... --share-ipfs
+  appspec install demo --from ipns://k51... --share-ipfs
+  appspec repo share demo:1.0-1 --root /srv/repo   # клиентский кэш, не публикация
+  ```
+- Приоритет: CLI-флаг → `APPSPEC_IPFS_SHARE` → `repos.toml::share` → `off`.
+
+Где срабатывает seed:
+- read-команды (`repo ls`/`search`/`show`/`verify`) по `ipfs://`/`ipns://`:
+  полученный index/directory CID (и blob при `show --sif/--spec`)
+  закрепляется и анонсируется (`seeded: ...`);
+- `repo pull`/`run`/`install` из `ipfs://`/`ipns://`: root index/directory CID
+  + артефакты пакета и repo-зависимости bundle (`shared: ...`).
+
+Что делает seed (для активного backend, обычно external kubo):
+1. для root CID: `ipfs pin add <index/directory-cid>` (или pin полученного
+   блока) и `ipfs routing provide <cid>`;
+2. для SIF/bundle/manifest артефактов пакета (и repo-зависимостей bundle):
+   проверяет/добавляет файл в локальный IPFS с пином
+   `ipfs add --pin=true --raw-leaves --cid-version=1 <file>` или `ipfs pin add`;
+3. сверяет CID с `meta.json` (`ipfs_cid` / `manifest_ipfs_cid`) — при
+   расхождении отказывается анонсировать другой объект (и ничего не
+   анонсирует до успешного пиннинга всех артефактов);
+4. анонсирует provider-записи `ipfs routing provide <cid>` для всех
+   закреплённых CID (ошибка provide — warning, пиннинг остаётся; kubo также
+   периодически переобъявляет pinned-блоки).
+
+Вывод в stderr:
+```
+shared: demo:1.0-1 via IPFS from ipns://k51... (2 artifact(s), pinned 2, provided 2)
+  index bafkrei…
+  sif bafkrei… (/srv/repo/blobs/sha256/…)
+seeded: repository content from ipfs://bafkrei... (1 CID(s), pinned 1, provided 1)
+  block bafkrei...
+```
+- Для `embedded` backend анонс DHT не выполняется: блоки пинятся локально,
+  а доступность соседям зависит от `repo ipfs gateway`/HTTP peers; выводится
+  warning.
+- Без разрешения (share on/флаг/env/ответ `y`) клиентские операции в IPFS
+  ничего не добавляют и не анонсируют; в репозиторий они не пишут никогда.
 
 ### IPFS-публикация: `repo pin`
 

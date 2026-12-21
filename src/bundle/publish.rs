@@ -158,21 +158,27 @@ fn manifest_source(
     bail!("{scope}: missing source")
 }
 
-fn manifest_extension(e: &Extension, base_dir: &Path) -> Result<ManifestExtension> {
+fn manifest_extension(
+    e: &Extension,
+    base_dir: &Path,
+    backend: &crate::repo::ipfs::Backend,
+) -> Result<ManifestExtension> {
     if let Some(file) = &e.file {
         let path = super::loader::resolve_relative(file, base_dir);
         if !path.is_file() {
             bail!("extension `{}`: file not found: {}", e.name, path.display());
         }
-        if !crate::repo::ipfs::which_ipfs() {
+        if !backend.is_available() {
             bail!(
-                "extension `{}`: local file `{}` requires `ipfs` to publish as CID; \
-                 install ipfs or replace `file` with `cid`/`url`",
+                "extension `{}`: local file `{}` requires an available IPFS backend \
+                 (external `ipfs` or `[ipfs] backend = \"embedded\"`) to publish as CID; \
+                 configure the backend or replace `file` with `cid`/`url`",
                 e.name,
                 path.display()
             );
         }
-        let cid = crate::repo::ipfs::add_file(&path, true)
+        let cid = backend
+            .add_file(&path, true, 600)
             .with_context(|| format!("pinning extension `{}` ({})", e.name, path.display()))?;
         eprintln!("pinned extension `{}` → {}", e.name, cid);
         return Ok(ManifestExtension {
@@ -247,6 +253,7 @@ fn inline_component_files(value: &mut toml::Value, base_dir: &Path) -> Result<()
 
 /// Publish one bundle spec. Does not rebuild the index.
 pub fn add_bundle(root: &RepoRoot, path: &Path, opts: &AddOpts) -> Result<AddOutcome> {
+    let backend = crate::repo::ipfs::backend_for_root(root)?;
     let raw =
         std::fs::read(path).with_context(|| format!("reading bundle spec {}", path.display()))?;
     let text = std::str::from_utf8(&raw).context("bundle spec is not valid UTF-8")?;
@@ -311,7 +318,7 @@ pub fn add_bundle(root: &RepoRoot, path: &Path, opts: &AddOpts) -> Result<AddOut
     }
     let mut extensions = Vec::with_capacity(file.extensions.len());
     for e in &file.extensions {
-        extensions.push(manifest_extension(e, base_dir)?);
+        extensions.push(manifest_extension(e, base_dir, &backend)?);
     }
 
     let bundle_sha256 = sha256_hex(&spec_bytes);
@@ -395,11 +402,13 @@ pub fn add_bundle(root: &RepoRoot, path: &Path, opts: &AddOpts) -> Result<AddOut
     let mut manifest_ipfs_cid = cid_v1_from_sha256(&manifest_sha256).ok();
     if opts.pin_ipfs {
         ipfs_cid = Some(
-            crate::repo::ipfs::add_file(&blob, true)
+            backend
+                .add_file(&blob, true, 600)
                 .with_context(|| format!("pinning bundle blob {}", blob.display()))?,
         );
         manifest_ipfs_cid = Some(
-            crate::repo::ipfs::add_file(&manifest_blob, true)
+            backend
+                .add_file(&manifest_blob, true, 600)
                 .with_context(|| format!("pinning manifest {}", manifest_blob.display()))?,
         );
     }

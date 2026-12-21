@@ -37,6 +37,7 @@ impl ServerState {
 
 pub fn serve(root: &RepoRoot) -> Result<()> {
     let listen = root.config.server.listen.clone();
+    let bind_addr = super::overlay::normalize_listen_addr(&listen)?;
 
     let tls_cfg: Option<Arc<rustls::ServerConfig>> =
         match super::tls::resolve(&root.config.server.tls.cert, &root.config.server.tls.key)? {
@@ -47,9 +48,16 @@ pub fn serve(root: &RepoRoot) -> Result<()> {
             None => None,
         };
 
-    let listener = TcpListener::bind(&listen).with_context(|| format!("bind {}", listen))?;
+    let listener = TcpListener::bind(&bind_addr).with_context(|| format!("bind {}", bind_addr))?;
     let scheme = if tls_cfg.is_some() { "https" } else { "http" };
-    crate::log(format!("repo serve: listening on {}://{}", scheme, listen));
+    if bind_addr != listen {
+        crate::log(format!(
+            "repo serve: listening on {}://{} ({})",
+            scheme, bind_addr, listen
+        ));
+    } else {
+        crate::log(format!("repo serve: listening on {}://{}", scheme, listen));
+    }
 
     let state = Arc::new(ServerState::from_root(root));
 

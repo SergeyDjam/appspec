@@ -664,15 +664,11 @@ fn resolve_extension_source(
             if !allow_fetch {
                 bail!("extension `{}`: CID не выкачан", ext.name);
             }
-            crate::log(format!("bundle: ipfs get {} → {}", cid, cached.display()));
-            let st = Command::new("ipfs")
-                .args(["get", cid, "-o"])
-                .arg(&cached)
-                .status()
-                .map_err(|e| anyhow!("не могу запустить `ipfs`: {e}"))?;
-            if !st.success() || !cached.is_file() {
-                bail!("extension `{}`: `ipfs get {}` не удался", ext.name, cid);
-            }
+            crate::log(format!("bundle: ipfs cat {} → {}", cid, cached.display()));
+            let backend = crate::repo::ipfs::backend_from_env();
+            backend
+                .cat_to_file(cid, &cached)
+                .with_context(|| format!("extension `{}`: fetching CID {}", ext.name, cid))?;
         }
         return Ok((cached, format!("cid:{}", cid), format!("cid:{}", cid)));
     }

@@ -247,14 +247,38 @@ fn parse_url(url: &str) -> Result<(String, u16, String, bool)> {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
     };
+    let (host, port) = split_host_port(authority, port_default, url)?;
+    Ok((host, port, path.to_string(), tls))
+}
+
+fn split_host_port(authority: &str, default_port: u16, url: &str) -> Result<(String, u16)> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, tail)) = rest.split_once(']') else {
+            bail!("missing `]` in IPv6 host in {url}");
+        };
+        if host.is_empty() {
+            bail!("empty host in {url}");
+        }
+        let port = if tail.is_empty() {
+            default_port
+        } else if let Some(p) = tail.strip_prefix(':') {
+            p.parse::<u16>().context("invalid port")?
+        } else {
+            bail!("invalid authority `{authority}` in {url}");
+        };
+        return Ok((host.to_string(), port));
+    }
+    if authority.is_empty() {
+        bail!("empty host in {url}");
+    }
     let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse::<u16>().context("invalid port")?),
-        None => (authority, port_default),
+        Some((h, p)) if !h.contains(':') => (h, p.parse::<u16>().context("invalid port")?),
+        _ => (authority, default_port),
     };
     if host.is_empty() {
         bail!("empty host in {url}");
     }
-    Ok((host.to_string(), port, path.to_string(), tls))
+    Ok((host.to_string(), port))
 }
 
 fn parse_status(line: &str) -> Result<u16> {

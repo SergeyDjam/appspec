@@ -229,9 +229,6 @@ fn parse_url(url: &str) -> Result<(String, u16, String)> {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
     };
-    let (host, port) = match host_port.rsplit_once(':') {
-        Some((h, p)) => (h.to_string(), p.parse::<u16>().context("port")?),
-        None => (host_port.to_string(), 80),
-    };
+    let (host, port) = super::overlay::split_host_port(host_port, 80, url)?;
     Ok((host, port, path.to_string()))
 }

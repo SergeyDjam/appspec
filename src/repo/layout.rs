@@ -1,5 +1,7 @@
 use anyhow::{bail, Result};
+use serde::de::{self, Visitor};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 pub const LAYOUT_VERSION: u32 = 1;
@@ -131,6 +133,79 @@ pub struct Ipfs {
     /// Источник истины — DHT; это поле только для отображения / отладки.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ipns_name: Option<String>,
+    /// IPFS backend: `external` (kubo CLI, по умолчанию) или `embedded`
+    /// (встроенный offline blockstore).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    /// Каталог данных встроенного backend. По умолчанию
+    /// `$APPSPEC_IPFS_STORE` → `$XDG_DATA_HOME/appspec/ipfs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<PathBuf>,
+    /// Сетевой режим встроенного backend: `offline` (по умолчанию) или
+    /// `http` (загрузка недостающих блоков/IPNS у allowlist-пиров `peers`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    /// Allowlist HTTP(S)-пиров для `network = "http"`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peers: Vec<String>,
+}
+
+/// Режим автоматического seed полученных из IPFS блоков/пакетов (клиентская
+/// настройка в `repos.toml`, не настройка репозитория админа).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShareMode {
+    #[default]
+    Off,
+    On,
+    Ask,
+}
+
+impl ShareMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "yes" | "1" => Some(ShareMode::On),
+            "off" | "false" | "no" | "0" => Some(ShareMode::Off),
+            "ask" => Some(ShareMode::Ask),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShareMode::Off => "off",
+            ShareMode::On => "on",
+            ShareMode::Ask => "ask",
+        }
+    }
+}
+
+impl Serialize for ShareMode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ShareMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ShareModeVisitor;
+        impl<'de> Visitor<'de> for ShareModeVisitor {
+            type Value = ShareMode;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("share mode: on/off/true/false/ask")
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<ShareMode, E> {
+                Ok(if v { ShareMode::On } else { ShareMode::Off })
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<ShareMode, E> {
+                ShareMode::parse(v).ok_or_else(|| {
+                    E::custom(format!(
+                        "invalid share mode `{v}` (expected on/off/true/false/ask)"
+                    ))
+                })
+            }
+        }
+        deserializer.deserialize_any(ShareModeVisitor)
+    }
 }
 
 fn default_ipfs_api() -> String {

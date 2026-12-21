@@ -1,13 +1,17 @@
-//! Обёртка над `ipfs` CLI.
+//! Обёртка над `ipfs` CLI и встроенным offline backend.
 //!
-//! Бинарь: `$APPSPEC_IPFS` (для тестов) или `ipfs`.
-//! Все операции — через CLI, без libp2p/HTTP API в v1.
+//! Внешний backend: бинарь `$APPSPEC_IPFS` (для тестов) или `ipfs` CLI.
+//! Встроенный backend: `[ipfs] backend = "embedded"` (offline blockstore).
+//! Общий интерфейс — трейт [`IpfsBackend`].
 
 use anyhow::{anyhow, bail, Context, Result};
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::ipfs_embedded::{EmbeddedStore, GcStats};
 
 pub fn ipfs_bin() -> String {
     std::env::var("APPSPEC_IPFS").unwrap_or_else(|_| "ipfs".to_string())
@@ -22,7 +26,334 @@ pub fn which_ipfs() -> bool {
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(&bin).is_file()))
 }
 
+// ===========================================================================
+// Backend abstraction
+// ===========================================================================
+
+pub trait IpfsBackend {
+    fn label(&self) -> &'static str;
+    fn is_available(&self) -> bool;
+    fn add_file(&self, path: &Path, pin: bool, timeout_secs: u64) -> Result<String>;
+    fn add_file_only_hash(&self, path: &Path) -> Result<String>;
+    fn cat(&self, path: &str) -> Result<Vec<u8>>;
+    fn cat_to_file(&self, path: &str, dst: &Path) -> Result<()>;
+    fn pin(&self, cid: &str, timeout_secs: u64) -> Result<()>;
+    fn is_local_block(&self, cid: &str) -> Result<bool>;
+    fn list_pinned(&self) -> Result<HashSet<String>>;
+    fn name_publish(&self, key: &str, cid: &str) -> Result<String>;
+    fn name_resolve(&self, name: &str, timeout_secs: u64) -> Result<String>;
+    fn provide(&self, cid: &str) -> Result<()>;
+    fn id(&self) -> Result<String>;
+    fn gc(&self, dry_run: bool) -> Result<GcStats>;
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExternalBackend;
+
+impl IpfsBackend for ExternalBackend {
+    fn label(&self) -> &'static str {
+        "local ipfs"
+    }
+    fn is_available(&self) -> bool {
+        which_ipfs()
+    }
+    fn add_file(&self, path: &Path, pin: bool, timeout_secs: u64) -> Result<String> {
+        add_file_with_timeout(path, pin, timeout_secs)
+    }
+    fn add_file_only_hash(&self, path: &Path) -> Result<String> {
+        add_file_only_hash(path)
+    }
+    fn cat(&self, path: &str) -> Result<Vec<u8>> {
+        cat(path)
+    }
+    fn cat_to_file(&self, path: &str, dst: &Path) -> Result<()> {
+        cat_to_file(path, dst)
+    }
+    fn pin(&self, cid: &str, timeout_secs: u64) -> Result<()> {
+        pin_with_timeout(cid, timeout_secs)
+    }
+    fn is_local_block(&self, cid: &str) -> Result<bool> {
+        is_local_block(cid)
+    }
+    fn list_pinned(&self) -> Result<HashSet<String>> {
+        list_pinned()
+    }
+    fn name_publish(&self, key: &str, cid: &str) -> Result<String> {
+        name_publish(key, cid)
+    }
+    fn name_resolve(&self, name: &str, timeout_secs: u64) -> Result<String> {
+        name_resolve_cli(name, timeout_secs)
+    }
+    fn provide(&self, cid: &str) -> Result<()> {
+        validate_cid(cid)?;
+        let bin = ipfs_bin();
+        if !which_ipfs() {
+            bail!("`{}` not found in PATH", bin);
+        }
+        let out = run_with_timeout(&bin, &["routing", "provide", cid], 60)?;
+        if !out.status.success() {
+            bail!(
+                "{} routing provide {} failed: {}",
+                bin,
+                cid,
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    }
+    fn id(&self) -> Result<String> {
+        let bin = ipfs_bin();
+        if !which_ipfs() {
+            bail!("`{}` not found in PATH", bin);
+        }
+        let out = Command::new(&bin)
+            .arg("id")
+            .output()
+            .with_context(|| format!("spawning {} id", bin))?;
+        if !out.status.success() {
+            bail!(
+                "{} id failed: {}",
+                bin,
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+    fn gc(&self, _dry_run: bool) -> Result<GcStats> {
+        bail!("external IPFS backend: use `ipfs repo gc` for garbage collection")
+    }
+}
+
+impl IpfsBackend for EmbeddedStore {
+    fn label(&self) -> &'static str {
+        "embedded ipfs"
+    }
+    fn is_available(&self) -> bool {
+        EmbeddedStore::is_available(self)
+    }
+    fn add_file(&self, path: &Path, pin: bool, timeout_secs: u64) -> Result<String> {
+        EmbeddedStore::add_file(self, path, pin, timeout_secs)
+    }
+    fn add_file_only_hash(&self, path: &Path) -> Result<String> {
+        EmbeddedStore::add_file_only_hash(self, path)
+    }
+    fn cat(&self, path: &str) -> Result<Vec<u8>> {
+        EmbeddedStore::cat(self, path)
+    }
+    fn cat_to_file(&self, path: &str, dst: &Path) -> Result<()> {
+        EmbeddedStore::cat_to_file(self, path, dst)
+    }
+    fn pin(&self, cid: &str, timeout_secs: u64) -> Result<()> {
+        EmbeddedStore::pin(self, cid, timeout_secs)
+    }
+    fn is_local_block(&self, cid: &str) -> Result<bool> {
+        EmbeddedStore::is_local_block(self, cid)
+    }
+    fn list_pinned(&self) -> Result<HashSet<String>> {
+        EmbeddedStore::list_pinned(self).map(|s| s.into_iter().collect())
+    }
+    fn name_publish(&self, key: &str, cid: &str) -> Result<String> {
+        EmbeddedStore::name_publish(self, key, cid)
+    }
+    fn name_resolve(&self, name: &str, timeout_secs: u64) -> Result<String> {
+        let _ = timeout_secs;
+        EmbeddedStore::name_resolve(self, name)
+    }
+    fn provide(&self, cid: &str) -> Result<()> {
+        EmbeddedStore::provide(self, cid)
+    }
+    fn id(&self) -> Result<String> {
+        EmbeddedStore::id(self)
+    }
+    fn gc(&self, dry_run: bool) -> Result<GcStats> {
+        EmbeddedStore::gc(self, dry_run)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Backend {
+    External(ExternalBackend),
+    Embedded(EmbeddedStore),
+}
+
+impl Backend {
+    fn inner(&self) -> &dyn IpfsBackend {
+        match self {
+            Backend::External(b) => b,
+            Backend::Embedded(b) => b,
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        self.inner().label()
+    }
+    pub fn is_available(&self) -> bool {
+        self.inner().is_available()
+    }
+    pub fn add_file(&self, path: &Path, pin: bool, timeout_secs: u64) -> Result<String> {
+        self.inner().add_file(path, pin, timeout_secs)
+    }
+    pub fn add_file_only_hash(&self, path: &Path) -> Result<String> {
+        self.inner().add_file_only_hash(path)
+    }
+    pub fn cat(&self, path: &str) -> Result<Vec<u8>> {
+        self.inner().cat(path)
+    }
+    pub fn cat_to_file(&self, path: &str, dst: &Path) -> Result<()> {
+        self.inner().cat_to_file(path, dst)
+    }
+    pub fn pin(&self, cid: &str, timeout_secs: u64) -> Result<()> {
+        self.inner().pin(cid, timeout_secs)
+    }
+    pub fn is_local_block(&self, cid: &str) -> Result<bool> {
+        self.inner().is_local_block(cid)
+    }
+    pub fn list_pinned(&self) -> Result<HashSet<String>> {
+        self.inner().list_pinned()
+    }
+    pub fn name_publish(&self, key: &str, cid: &str) -> Result<String> {
+        self.inner().name_publish(key, cid)
+    }
+    pub fn name_resolve(&self, name: &str, timeout_secs: u64) -> Result<String> {
+        self.inner().name_resolve(name, timeout_secs)
+    }
+    pub fn provide(&self, cid: &str) -> Result<()> {
+        self.inner().provide(cid)
+    }
+    pub fn id(&self) -> Result<String> {
+        self.inner().id()
+    }
+    pub fn gc(&self, dry_run: bool) -> Result<GcStats> {
+        self.inner().gc(dry_run)
+    }
+    pub fn embedded_store(&self) -> Option<&EmbeddedStore> {
+        match self {
+            Backend::Embedded(s) => Some(s),
+            Backend::External(_) => None,
+        }
+    }
+}
+
+pub fn default_embedded_store() -> PathBuf {
+    if let Ok(v) = std::env::var("APPSPEC_IPFS_STORE") {
+        if !v.trim().is_empty() {
+            return super::config::expand_user_path(Path::new(v.trim()));
+        }
+    }
+    if let Ok(v) = std::env::var("XDG_DATA_HOME") {
+        if !v.is_empty() {
+            return PathBuf::from(v).join("appspec/ipfs");
+        }
+    }
+    if let Ok(h) = std::env::var("HOME") {
+        if !h.is_empty() {
+            return PathBuf::from(h).join(".local/share/appspec/ipfs");
+        }
+    }
+    PathBuf::from("/tmp/appspec-ipfs")
+}
+
+fn env_peers() -> Vec<String> {
+    let Ok(raw) = std::env::var("APPSPEC_IPFS_PEERS") else {
+        return Vec::new();
+    };
+    raw.split(|c: char| c == ',' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .collect()
+}
+
+pub fn backend_from_env() -> Backend {
+    let kind = std::env::var("APPSPEC_IPFS_BACKEND").unwrap_or_default();
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "embedded" => {
+            let store = EmbeddedStore::new(default_embedded_store());
+            let network = std::env::var("APPSPEC_IPFS_NETWORK")
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            let peers = env_peers();
+            if network == "http" && !peers.is_empty() {
+                Backend::Embedded(store.with_peers(peers))
+            } else {
+                Backend::Embedded(store)
+            }
+        }
+        _ => Backend::External(ExternalBackend),
+    }
+}
+
+pub fn backend_from_config(cfg: &super::layout::Ipfs) -> Result<Backend> {
+    let env_kind = std::env::var("APPSPEC_IPFS_BACKEND").ok();
+    let kind = cfg
+        .backend
+        .as_deref()
+        .map(str::trim)
+        .or_else(|| env_kind.as_deref().map(str::trim))
+        .unwrap_or("external");
+    match kind {
+        "" | "external" => Ok(Backend::External(ExternalBackend)),
+        "embedded" => {
+            let store = cfg.store.clone().unwrap_or_else(default_embedded_store);
+            let env_network = std::env::var("APPSPEC_IPFS_NETWORK").ok();
+            let network = cfg
+                .network
+                .as_deref()
+                .map(str::trim)
+                .or_else(|| env_network.as_deref().map(str::trim))
+                .unwrap_or("offline");
+            let mut peers: Vec<String> = if !cfg.peers.is_empty() {
+                cfg.peers.clone()
+            } else {
+                env_peers()
+            };
+            for peer in &peers {
+                super::config::validate_ipfs_peer(peer, "[ipfs].peers")?;
+            }
+            peers = peers
+                .into_iter()
+                .map(|p| p.trim().trim_end_matches('/').to_string())
+                .collect();
+            match network {
+                "" | "offline" => {
+                    if !peers.is_empty() {
+                        bail!(
+                            "[ipfs].peers requires [ipfs].network = \"http\" \
+                             (peers allowlist is opt-in)"
+                        );
+                    }
+                    Ok(Backend::Embedded(EmbeddedStore::new(store)))
+                }
+                "http" => {
+                    if peers.is_empty() {
+                        bail!(
+                            "[ipfs].network = \"http\" requires non-empty [ipfs].peers allowlist"
+                        );
+                    }
+                    Ok(Backend::Embedded(
+                        EmbeddedStore::new(store).with_peers(peers),
+                    ))
+                }
+                other => bail!(
+                    "unsupported [ipfs].network `{}` (expected `offline` or `http`)",
+                    other
+                ),
+            }
+        }
+        other => bail!(
+            "unsupported [ipfs].backend `{}` (expected `external` or `embedded`)",
+            other
+        ),
+    }
+}
+
+pub fn backend_for_root(root: &super::layout::RepoRoot) -> Result<Backend> {
+    backend_from_config(&root.config.ipfs)
+}
+
 /// `ipfs add --pin=<pin> --quieter <path>` → CID (trim).
+#[allow(dead_code)]
 pub fn add_file(path: &Path, pin: bool) -> Result<String> {
     add_file_with_timeout(path, pin, 600)
 }
@@ -539,9 +870,18 @@ fn name_resolve_cli(name: &str, timeout_secs: u64) -> Result<String> {
     Ok(cid)
 }
 
-/// `ipfs name resolve <name>` → index CID, с кэшем и fallback на HTTP
-/// IPNS-gateway (`/api/v0/name/resolve`).
+/// `name resolve` → index CID, с кэшем и fallback на HTTP IPNS-gateway.
+#[allow(dead_code)]
 pub fn name_resolve_trace(name: &str, timeout_secs: u64) -> Result<(String, Vec<String>)> {
+    let backend = backend_from_env();
+    name_resolve_trace_with(&backend, name, timeout_secs)
+}
+
+pub fn name_resolve_trace_with(
+    backend: &Backend,
+    name: &str,
+    timeout_secs: u64,
+) -> Result<(String, Vec<String>)> {
     let mut trace = Vec::new();
     if cache_ttl() > 0 {
         if let Some((ts, value)) = cache_load(name) {
@@ -572,23 +912,24 @@ pub fn name_resolve_trace(name: &str, timeout_secs: u64) -> Result<(String, Vec<
     }
 
     let mut attempts = Vec::new();
-    if which_ipfs() {
-        match name_resolve_cli(name, timeout_secs) {
+    let label = backend.label();
+    if backend.is_available() {
+        match backend.name_resolve(name, timeout_secs) {
             Ok(cid) => {
                 cache_store(name, Some(&cid));
-                trace.push(format!("local ipfs: ok -> {cid}"));
+                trace.push(format!("{label}: ok -> {cid}"));
                 return Ok((cid, trace));
             }
             Err(e) => {
                 let msg = format!("{e:#}");
-                trace.push(format!("local ipfs: failed ({msg})"));
-                attempts.push(format!("local ipfs: {msg}"));
+                trace.push(format!("{label}: failed ({msg})"));
+                attempts.push(format!("{label}: {msg}"));
             }
         }
     } else {
         let msg = format!("`{}` not found in PATH", ipfs_bin());
-        trace.push(format!("local ipfs: failed ({msg})"));
-        attempts.push(format!("local ipfs: {msg}"));
+        trace.push(format!("{label}: failed ({msg})"));
+        attempts.push(format!("{label}: {msg}"));
     }
 
     for gateway in gateways() {
@@ -616,42 +957,139 @@ pub fn name_resolve_trace(name: &str, timeout_secs: u64) -> Result<(String, Vec<
     );
 }
 
+#[allow(dead_code)]
 pub fn name_resolve(name: &str, timeout_secs: u64) -> Result<String> {
-    name_resolve_trace(name, timeout_secs).map(|(cid, _)| cid)
+    let backend = backend_from_env();
+    name_resolve_with(&backend, name, timeout_secs)
+}
+
+pub fn name_resolve_with(backend: &Backend, name: &str, timeout_secs: u64) -> Result<String> {
+    name_resolve_trace_with(backend, name, timeout_secs).map(|(cid, _)| cid)
 }
 
 /// `ipfs cat <cid>` с fallback на HTTP gateways (`/ipfs/<cid>`).
 pub fn cat_or_gateway(cid: &str) -> Result<Vec<u8>> {
+    let backend = backend_from_env();
+    cat_or_gateway_with(&backend, cid)
+}
+
+pub fn cat_or_gateway_with(backend: &Backend, cid: &str) -> Result<Vec<u8>> {
     validate_cid(cid)?;
+    cat_path_or_gateway_with(backend, cid)
+}
+
+/// `ipfs cat <path>` (CID или `CID/relative/path`) с fallback на HTTP gateways.
+pub fn cat_path_or_gateway(path: &str) -> Result<Vec<u8>> {
+    let backend = backend_from_env();
+    cat_path_or_gateway_with(&backend, path)
+}
+
+pub fn cat_path_or_gateway_with(backend: &Backend, path: &str) -> Result<Vec<u8>> {
+    let head = path.split('/').next().unwrap_or("");
+    validate_cid(head)?;
     let mut attempts = Vec::new();
-    if which_ipfs() {
-        match cat(cid) {
+    let label = backend.label();
+    if backend.is_available() {
+        match backend.cat(path) {
             Ok(bytes) => return Ok(bytes),
-            Err(e) => attempts.push(format!("local ipfs: {e:#}")),
+            Err(e) => attempts.push(format!("{label}: {e:#}")),
         }
     } else {
-        attempts.push(format!("local ipfs: `{}` not found in PATH", ipfs_bin()));
+        attempts.push(format!("{label}: `{}` not found in PATH", ipfs_bin()));
     }
     for gateway in gateways() {
-        let url = format!("{}/ipfs/{}", gateway.trim_end_matches('/'), cid);
+        let url = format!("{}/ipfs/{}", gateway.trim_end_matches('/'), path);
         match appspec::site::http::get(&url) {
             Ok(Some(bytes)) => return Ok(bytes),
             Ok(None) => attempts.push(format!("gateway {gateway}: HTTP 404")),
             Err(e) => attempts.push(format!("gateway {gateway}: {e:#}")),
         }
     }
-    bail!("fetch {} failed:\n  - {}", cid, attempts.join("\n  - "))
+    bail!("fetch {} failed:\n  - {}", path, attempts.join("\n  - "))
 }
 
-/// Получить `index.json` по IPNS: local ipfs/cache → gateway API resolve →
-/// прямой HTTP `/ipns/<name>/index.json` (или `/ipns/<name>` для raw-CID).
-/// Возвращает `(bytes, Some(index_cid))`, если CID был разрешён.
-pub fn fetch_ipns_index(name: &str, timeout_secs: u64) -> Result<(Vec<u8>, Option<String>)> {
+/// Получить `index.json` из `ipfs://CID`: raw-CID файла индекса или
+/// directory CID (`<cid>/index.json`). Возвращает `(bytes, is_directory)`.
+pub fn fetch_index_for_cid(cid: &str) -> Result<(Vec<u8>, bool)> {
+    let backend = backend_from_env();
+    fetch_index_for_cid_with(&backend, cid)
+}
+
+pub fn fetch_index_for_cid_with(backend: &Backend, cid: &str) -> Result<(Vec<u8>, bool)> {
+    validate_cid(cid)?;
+    let dir_path = format!("{}/index.json", cid.trim_end_matches('/'));
+    match cat_path_or_gateway_with(backend, &dir_path) {
+        Ok(bytes) => Ok((bytes, true)),
+        Err(dir_err) => match cat_path_or_gateway_with(backend, cid) {
+            Ok(bytes) => Ok((bytes, false)),
+            Err(raw_err) => bail!(
+                "fetch index {} failed:\n  - directory: {dir_err:#}\n  - raw: {raw_err:#}",
+                cid
+            ),
+        },
+    }
+}
+
+/// Прочитать файл по относительному пути из IPNS-источника:
+/// resolve → `CID/<rel>`, затем прямой HTTP gateway `/ipns/<name>/<rel>`.
+pub fn fetch_ipns_file(name: &str, rel: &str, timeout_secs: u64) -> Result<Vec<u8>> {
+    let backend = backend_from_env();
+    fetch_ipns_file_with(&backend, name, rel, timeout_secs)
+}
+
+pub fn fetch_ipns_file_with(
+    backend: &Backend,
+    name: &str,
+    rel: &str,
+    timeout_secs: u64,
+) -> Result<Vec<u8>> {
     let mut attempts = Vec::new();
-    match name_resolve(name, timeout_secs) {
-        Ok(cid) => match cat_or_gateway(&cid) {
-            Ok(bytes) => return Ok((bytes, Some(cid))),
-            Err(e) => attempts.push(format!("cat {cid}: {e:#}")),
+    let rel = rel.trim_start_matches('/');
+    match name_resolve_with(backend, name, timeout_secs) {
+        Ok(cid) => {
+            let path = format!("{}/{}", cid.trim_end_matches('/'), rel);
+            match cat_path_or_gateway_with(backend, &path) {
+                Ok(bytes) => return Ok(bytes),
+                Err(e) => attempts.push(format!("{path}: {e:#}")),
+            }
+        }
+        Err(e) => attempts.push(format!("resolve: {e:#}")),
+    }
+    for gateway in gateways() {
+        let base = gateway.trim_end_matches('/');
+        let url = format!("{}/ipns/{}/{}", base, percent_encode(name), rel);
+        match appspec::site::http::get(&url) {
+            Ok(Some(bytes)) => return Ok(bytes),
+            Ok(None) => attempts.push(format!("gateway {gateway}: HTTP 404")),
+            Err(e) => attempts.push(format!("gateway {gateway}: {e:#}")),
+        }
+    }
+    bail!(
+        "fetch ipns://{}/{} failed:\n  - {}",
+        name,
+        rel,
+        attempts.join("\n  - ")
+    )
+}
+
+/// Получить `index.json` по IPNS: backend/cache → gateway API resolve →
+/// прямой HTTP `/ipns/<name>/index.json` (или `/ipns/<name>` для raw-CID).
+/// Возвращает `(bytes, resolved_cid, is_directory)`.
+pub fn fetch_ipns_index(name: &str, timeout_secs: u64) -> Result<(Vec<u8>, Option<String>, bool)> {
+    let backend = backend_from_env();
+    fetch_ipns_index_with(&backend, name, timeout_secs)
+}
+
+pub fn fetch_ipns_index_with(
+    backend: &Backend,
+    name: &str,
+    timeout_secs: u64,
+) -> Result<(Vec<u8>, Option<String>, bool)> {
+    let mut attempts = Vec::new();
+    match name_resolve_with(backend, name, timeout_secs) {
+        Ok(cid) => match fetch_index_for_cid_with(backend, &cid) {
+            Ok((bytes, is_dir)) => return Ok((bytes, Some(cid), is_dir)),
+            Err(e) => attempts.push(format!("index {cid}: {e:#}")),
         },
         Err(e) => attempts.push(format!("resolve: {e:#}")),
     }
@@ -660,7 +1098,9 @@ pub fn fetch_ipns_index(name: &str, timeout_secs: u64) -> Result<(Vec<u8>, Optio
         for suffix in ["/index.json", ""] {
             let url = format!("{}/ipns/{}{}", base, percent_encode(name), suffix);
             match appspec::site::http::get(&url) {
-                Ok(Some(bytes)) => return Ok((bytes, None)),
+                Ok(Some(bytes)) => {
+                    return Ok((bytes, None, suffix == "/index.json"));
+                }
                 Ok(None) => attempts.push(format!("gateway {gateway}: HTTP 404")),
                 Err(e) => attempts.push(format!("gateway {gateway}: {e:#}")),
             }

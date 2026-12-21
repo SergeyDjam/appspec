@@ -105,8 +105,8 @@ fn client_default_repo_path() -> Option<PathBuf> {
     let (_, cc) = crate::repo::config::find_client_config(None).ok()?;
     let name = cc.default.as_ref()?;
     let profile = cc.profile(name)?;
-    let path = profile.source.path.as_ref()?;
-    Some(crate::repo::config::expand_user_path(path))
+    let path = profile.local_path()?;
+    Some(crate::repo::config::expand_user_path(&path))
 }
 
 fn open_repo_root(a: Option<PathBuf>) -> Result<crate::repo::layout::RepoRoot> {
@@ -257,6 +257,7 @@ fn prefetch_local_specs(
             sif_out: None,
             trusted_key: trusted_keys.first().cloned(),
             allow_unsigned,
+            share_consent: crate::repo::share::ShareConsent::Ask,
         };
         if let Err(e) = crate::repo::pull::pull(root, &key, opts) {
             eprintln!("warning: auto-pull {} failed: {:#}", key, e);

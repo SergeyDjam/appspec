@@ -100,6 +100,9 @@ key  = "/etc/appspec/tls/key.pem"
 ```toml
 schema = 1
 default = "local"
+# Клиентский seed полученных из IPFS/IPNS блоков/индексов/метаданных
+# (аналог ipfs pin + provide; в репозиторий ничего не публикует).
+share = "on"          # on/true | off/false | ask (default off)
 
 [[repos]]
 name   = "local"
@@ -118,15 +121,61 @@ name   = "mirror"
 source = { path = "/srv/appspec-mirror" }
 ```
 
+### `share` — клиентский seed
+
+Роли разделены: **клиент** только получает пакеты из настроенных источников
+и может с разрешения пользователя раздавать уже полученные блоки/индексы/
+метаданные (`ipfs pin` + `routing provide`); **публиковать в репозиторий**
+(`repo add/publish`, HTTP push с токеном) может только администратор
+репозитория. `share` ничего не пишет в репозиторий и не меняет `index.json`.
+
+| Значение | Поведение |
+|---|---|
+| `on` / `true` | авто-seed всего полученного: index/directory CID, metadata/artifacts, fetched blobs |
+| `off` / `false` | выключено (default) |
+| `ask` | на TTY спросить `[y/N]` (default N); non-TTY — off |
+
+Приоритет: CLI `--share-ipfs`/`--no-share-ipfs` → env
+`APPSPEC_IPFS_SHARE=on|off|true|false|ask` → `repos.toml::share` → `off`.
+Seed применяется к клиентским read-командам (`ls`/`search`/`show`/`verify`)
+и к `pull`/`run`/`install` из IPFS/IPNS.
+
 ### `source` — ровно одно из
 
 | Поле | Формат | v1 |
 |---|---|---|
 | `path` | `/abs` или `~/…` | да |
-| `url`  | `http://…` или `https://…` | да (https — reverse proxy) |
-| `ipfs` | `bafy…` | задел; read-команды возвращают ошибку |
+| `url`  | `http(s)://…`, `ygg://[ipv6]…`, `mycelium://[ipv6]…` | да (https — reverse proxy; overlay — HTTP по IPv6) |
+| `ipfs` | `bafy…` | legacy; read/show через `ipfs://` поддержан, поле удаляется в v2 |
 
 `kind_count() != 1` → `source must contain exactly one of path | url | ipfs`.
+
+### `sources` — несколько источников (федерация)
+
+Профиль может содержать необязательный массив `sources` рядом с одиночным
+`source`:
+
+```toml
+[[repos]]
+name = "fed"
+
+[[repos.sources]]
+ipns = "k51qzi5uqu5d..."
+
+[[repos.sources]]
+url = "http://repo.example.org:8080"
+
+[[repos.sources]]
+path = "/srv/appspec/repo"
+```
+
+- если задан только `source` — поведение прежнее;
+- если задан `sources` — read-команды (`ls`, `search`, `show`, `verify`)
+  загружают все источники в указанном порядке и сливают индексы;
+- если заданы оба — `source` идёт первым, затем `sources`;
+- пустой профиль или пустой элемент `sources` — ошибка валидации;
+- порядок источников задаёт приоритет при конфликте одинаковых
+  `name:version-release` (побеждает первый).
 
 ### `token` — индирекция
 
@@ -329,6 +378,7 @@ $ appspec repo serve --listen 127.0.0.1:8844
 ## v1-ограничения
 
 * HTTPS на клиенте — только через reverse proxy. `http_request` возвращает `only http:// URLs supported in v1`.
+* Overlay-сети: `source.url` принимает `ygg://[ipv6]…` и `mycelium://[ipv6]…` (нормализуются в HTTP по IPv6); `onion://`/`i2p://` требуют SOCKS5/HTTP proxy и пока возвращают ошибку. `proxy = "…"` в профиле остаётся заделом.
 * `source.ipfs` — deprecated (`source.ipns`); read-команды и `repo show` поддерживают `ipfs://<index-cid>`, но поле будет удалено в v2.
 * `token = "keyring:…"` — v2.
 * `proxy` в профиле — задел; v1 использует `HTTP_PROXY`/`HTTPS_PROXY` из env.
@@ -342,18 +392,35 @@ $ appspec repo serve --listen 127.0.0.1:8844
 
 | Поле | Тип | Default | Описание |
 |---|---|---|---|
+| `backend` | `"external"` \| `"embedded"` | `external` | внешний kubo CLI или встроенный offline blockstore |
+| `store` | path | `$XDG_DATA_HOME/appspec/ipfs` | каталог данных `embedded` backend |
+| `network` | `"offline"` \| `"http"` | `offline` | opt-in загрузка блоков у HTTP-пиров |
+| `peers` | `[url, …]` | `[]` | allowlist HTTP(S)-пиров (только с `network = "http"`) |
 | `pin` | bool | `false` | `repo add` → `ipfs pin add` |
-| `ipns_key` | string | — | имя ключа в `ipfs key list` |
+| `ipns_key` | string | — | имя ключа в `ipfs key list` / ключ embedded |
 | `ipns_name` | string | — | кеш `ipfs name publish` |
 
-`ipns_key` обязателен для `repo publish --ipns`. Создать ключ:
+`ipns_key` обязателен для `repo publish --ipns`. Для external создать ключ:
 
 ```sh
 ipfs key gen appspec-corp
 ```
 
+Для `backend = "embedded"` ключ генерируется автоматически при первом
+`publish --ipns` (или `appspec repo ipfs keygen appspec-corp`).
+
 `ipns_name` обновляется автоматически при успешном `publish --ipns`.
 Если server config не найден — warning, имя не сохраняется.
+
+`backend` и `store` также можно задать env-переменными
+`APPSPEC_IPFS_BACKEND=embedded` и `APPSPEC_IPFS_STORE=/path` (полезно для
+read-команд без `--config`). Сетевой allowlist: `APPSPEC_IPFS_NETWORK=http`,
+`APPSPEC_IPFS_PEERS=http://peer1,https://peer2`. `network = "http"` без
+`peers` и `peers` без `network = "http"` отклоняются валидацией.
+Seed полученных пакетов — клиентская настройка `repos.toml` (`share = "on"`/
+`true`, либо `APPSPEC_IPFS_SHARE=on|off|true|false|ask`); CLI-флаги
+`--share-ipfs`/`--no-share-ipfs` имеют приоритет. В `repo-server.toml`
+настройки `share` нет.
 
 ### Client config: `source.ipns`
 

@@ -91,6 +91,12 @@ enum Cmd {
         /// Принять неподписанный index.json
         #[arg(long)]
         allow_unsigned: bool,
+        /// Разрешить сделать полученный из IPFS/IPNS пакет доступным через локальный kubo
+        #[arg(long, alias = "share", conflicts_with = "no_share_ipfs")]
+        share_ipfs: bool,
+        /// Не предлагать и не шарить полученный из IPFS пакет
+        #[arg(long, conflicts_with = "share_ipfs")]
+        no_share_ipfs: bool,
         /// Ignore installed launchers and resolve/pull from the repository
         #[arg(long)]
         refresh: bool,
@@ -170,6 +176,12 @@ enum Cmd {
         /// Принять неподписанный index.json
         #[arg(long)]
         allow_unsigned: bool,
+        /// Разрешить сделать полученный из IPFS/IPNS пакет доступным через локальный kubo
+        #[arg(long, alias = "share", conflicts_with = "no_share_ipfs")]
+        share_ipfs: bool,
+        /// Не предлагать и не шарить полученный из IPFS пакет
+        #[arg(long, conflicts_with = "share_ipfs")]
+        no_share_ipfs: bool,
     },
 
     /// Удалить установленный пакет или локальный `.appspec`
@@ -297,6 +309,8 @@ fn main() {
             root,
             trusted_keys,
             allow_unsigned,
+            share_ipfs,
+            no_share_ipfs,
             refresh,
             build,
             dry_run,
@@ -308,6 +322,7 @@ fn main() {
             root.as_deref(),
             &trusted_keys,
             allow_unsigned,
+            crate::repo::share::consent_from_flags(share_ipfs, no_share_ipfs),
             refresh,
             build,
             dry_run,
@@ -324,7 +339,21 @@ fn main() {
                     ..Default::default()
                 },
             )
-            .and_then(|_| cmd_run(&s, None, None, None, &[], false, false, false, false, &[]))
+            .and_then(|_| {
+                cmd_run(
+                    &s,
+                    None,
+                    None,
+                    None,
+                    &[],
+                    false,
+                    crate::repo::share::ShareConsent::No,
+                    false,
+                    false,
+                    false,
+                    &[],
+                )
+            })
             .map(|_| 0)
         }
         Cmd::Clean { spec, purge } => cmd_clean(&spec, purge).map(|_| 0),
@@ -344,6 +373,8 @@ fn main() {
             root,
             trusted_keys,
             allow_unsigned,
+            share_ipfs,
+            no_share_ipfs,
         } => {
             let _ = user;
             let scope = if global {
@@ -372,6 +403,7 @@ fn main() {
                     root.as_deref(),
                     &trusted_keys,
                     allow_unsigned,
+                    crate::repo::share::consent_from_flags(share_ipfs, no_share_ipfs),
                 )
             }
         }
@@ -1187,6 +1219,7 @@ fn cmd_run(
     root: Option<&Path>,
     trusted_keys: &[PathBuf],
     allow_unsigned: bool,
+    share_consent: crate::repo::share::ShareConsent,
     refresh: bool,
     build: bool,
     dry_run: bool,
@@ -1206,6 +1239,7 @@ fn cmd_run(
             root,
             trusted_keys,
             allow_unsigned,
+            share_consent,
             refresh,
             dry_run,
             app_args,
@@ -1345,11 +1379,7 @@ fn resolve_run_sources(from: Option<&str>, profile: Option<&str>) -> Result<Vec<
     }
     if let Ok(v) = std::env::var("APPSPEC_REPO") {
         if !v.is_empty() {
-            if v.starts_with("http://")
-                || v.starts_with("https://")
-                || v.starts_with("ipfs://")
-                || v.starts_with("ipns://")
-            {
+            if crate::repo::overlay::is_url_like(&v) {
                 return Ok(vec![v]);
             }
             if let Ok((_, cc)) = crate::repo::config::find_client_config(None) {
@@ -1424,6 +1454,7 @@ fn cmd_run_bundle_package(
     origin: &str,
     trusted_keys: &[PathBuf],
     allow_unsigned: bool,
+    share_consent: crate::repo::share::ShareConsent,
     dry_run: bool,
     app_args: &[String],
 ) -> Result<()> {
@@ -1437,8 +1468,18 @@ fn cmd_run_bundle_package(
             sif_out: None,
             trusted_key: trusted_keys.first().cloned(),
             allow_unsigned,
+            share_consent,
         };
         crate::repo::pull::pull(local_root, &format!("{}:{}", name, ver_key), opts)?;
+    } else if crate::repo::share::is_network_origin(origin) {
+        let _ = crate::repo::share::maybe_share_after_pull(
+            local_root,
+            name,
+            ver_key,
+            origin,
+            &[],
+            share_consent,
+        )?;
     }
 
     let spec_text = fs::read_to_string(pkg_dir.join("spec.appspec"))?;
@@ -1810,6 +1851,7 @@ fn spec_text_from_sif(sif: &Path) -> Result<String> {
     String::from_utf8(bytes).context("SIF spec label is not UTF-8")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install_package(
     target: &str,
     opts: crate::install::InstallOpts,
@@ -1818,6 +1860,7 @@ fn install_package(
     root: Option<&Path>,
     trusted_keys: &[PathBuf],
     allow_unsigned: bool,
+    share_consent: crate::repo::share::ShareConsent,
 ) -> Result<i32> {
     let (name, ver_spec) = crate::repo::run_package::parse_package_ref(target)?;
     let local_root = open_local_repo_for_run(root)?;
@@ -1854,6 +1897,7 @@ fn install_package(
             &origin,
             trusted_keys,
             allow_unsigned,
+            share_consent,
             true,
             &[],
         )?;
@@ -1885,8 +1929,18 @@ fn install_package(
             sif_out: None,
             trusted_key: trusted_keys.first().cloned(),
             allow_unsigned,
+            share_consent,
         };
         crate::repo::pull::pull(&local_root, &format!("{}:{}", name, ver_key), pull_opts)?;
+    } else if crate::repo::share::is_network_origin(&origin) {
+        let _ = crate::repo::share::maybe_share_after_pull(
+            &local_root,
+            &name,
+            &ver_key,
+            &origin,
+            &[],
+            share_consent,
+        )?;
     }
     let sif = blob.ok_or_else(|| anyhow!("package has no sif_sha256: {}:{}", name, ver_key))?;
     if !sif.is_file() {
@@ -1923,6 +1977,7 @@ fn cmd_run_package(
     root: Option<&Path>,
     trusted_keys: &[PathBuf],
     allow_unsigned: bool,
+    share_consent: crate::repo::share::ShareConsent,
     refresh: bool,
     dry_run: bool,
     app_args: &[String],
@@ -1973,6 +2028,7 @@ fn cmd_run_package(
             &origin,
             trusted_keys,
             allow_unsigned,
+            share_consent,
             dry_run,
             app_args,
         );
@@ -2003,10 +2059,21 @@ fn cmd_run_package(
             sif_out: None,
             trusted_key: trusted_keys.first().cloned(),
             allow_unsigned,
+            share_consent,
         };
         crate::repo::pull::pull(&local_root, &format!("{}:{}", name, ver_key), opts)?;
     } else {
         log(format!("cache hit: {}", blob.display()));
+        if crate::repo::share::is_network_origin(&origin) {
+            let _ = crate::repo::share::maybe_share_after_pull(
+                &local_root,
+                &name,
+                &ver_key,
+                &origin,
+                &[],
+                share_consent,
+            )?;
+        }
     }
     if !blob.is_file() {
         bail!("blob missing after pull: {}", blob.display());
@@ -2351,7 +2418,8 @@ fn cmd_run_appspec_uri(cid: &str, dry_run: bool, app_args: &[String]) -> Result<
     let fetched = dir.join(format!("{cid}.sif"));
     if !fetched.is_file() {
         log(format!("appspec://: fetching {} via IPFS", cid));
-        crate::repo::ipfs::cat_to_file(cid, &fetched)?;
+        let backend = crate::repo::ipfs::backend_from_env();
+        backend.cat_to_file(cid, &fetched)?;
     }
 
     let spec_text = spec_text_from_sif(&fetched)?;

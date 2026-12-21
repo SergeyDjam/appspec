@@ -586,6 +586,7 @@ fn pull_falls_back_to_path_on_ipns_failure() {
         sif_out: None,
         trusted_key: None,
         allow_unsigned: true,
+        share_consent: Default::default(),
     };
     repo::pull::pull(&sink, "demo:0.0.1-1", opts).unwrap();
     let sha = sha256_hex(b"blob-for-fallback");
@@ -611,6 +612,7 @@ fn pull_ipns_only_fails_with_clear_error() {
         sif_out: None,
         trusted_key: None,
         allow_unsigned: true,
+        share_consent: Default::default(),
     };
     let err = repo::pull::pull(&sink, "demo:0.0.1-1", opts).unwrap_err();
     let msg = format!("{err:#}");
@@ -696,6 +698,7 @@ fn pull_ipns_succeeds_with_mock() {
         sif_out: None,
         trusted_key: None,
         allow_unsigned: true,
+        share_consent: Default::default(),
     };
     repo::pull::pull(&sink, "demo:0.0.1-1", opts).unwrap();
     assert!(repo::util::blob_path(&sink_root, &sha).is_file());
