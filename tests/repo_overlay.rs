@@ -309,7 +309,10 @@ fn repo_serve_binds_overlay_ipv6_listen() {
 
     // Parse the actual listen address from stderr (robust on slow
     // cross/QEMU runs where polling a fixed 3s window is too short).
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_appspec"))
+    // Honor CARGO_TARGET_*_RUNNER for cross/QEMU runs.
+    use assert_cmd::prelude::CommandCargoExt;
+    let mut child = std::process::Command::cargo_bin("appspec")
+        .expect("appspec binary")
         .args([
             "repo",
             "serve",

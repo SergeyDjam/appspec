@@ -321,7 +321,11 @@ fn spawn_gateway(sc: &Path) -> (ChildGuard, String) {
     // Let the child choose a free port (`--listen 127.0.0.1:0`) and read the
     // actual address from stderr. This avoids port races and is robust on slow
     // cross/QEMU test runs.
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_appspec"))
+    // Use CommandCargoExt: it honors CARGO_TARGET_*_RUNNER (cross/QEMU
+    // targets), unlike a direct Command::new(CARGO_BIN_EXE_*).
+    use assert_cmd::prelude::CommandCargoExt;
+    let mut child = std::process::Command::cargo_bin("appspec")
+        .expect("appspec binary")
         .args([
             "repo",
             "ipfs",
