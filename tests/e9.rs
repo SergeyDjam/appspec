@@ -284,6 +284,7 @@ fn pull_from_oci_writes_blob() {
         sif_out: None,
         trusted_key: None,
         allow_unsigned: true,
+        share_consent: Default::default(),
     };
     pull::pull(&root_obj, "demo:0.0.1-1", opts).unwrap();
 
@@ -318,6 +319,7 @@ fn pull_from_oci_sha_mismatch_fails() {
         sif_out: None,
         trusted_key: None,
         allow_unsigned: true,
+        share_consent: Default::default(),
     };
     let err = pull::pull(&root_obj, "demo:0.0.1-1", opts).unwrap_err();
     assert!(
@@ -345,6 +347,7 @@ fn pull_from_oci_missing_package_errors() {
         sif_out: None,
         trusted_key: None,
         allow_unsigned: true,
+        share_consent: Default::default(),
     };
     let err = pull::pull(&root_obj, "nope:0.0.1-1", opts).unwrap_err();
     assert!(
@@ -379,6 +382,7 @@ fn pull_from_oci_sif_out_copies_without_meta() {
         sif_out: Some(out.clone()),
         trusted_key: None,
         allow_unsigned: true,
+        share_consent: Default::default(),
     };
     pull::pull(&root_obj, "demo:0.0.1-1", opts).unwrap();
 
@@ -401,6 +405,7 @@ fn pull_from_oci_oras_missing_errors() {
         sif_out: None,
         trusted_key: None,
         allow_unsigned: true,
+        share_consent: Default::default(),
     };
     let err = pull::pull(&root_obj, "demo:0.0.1-1", opts).unwrap_err();
     assert!(

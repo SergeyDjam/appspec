@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2026-12-19**, appspec **0.6.45**.
+Актуально на **2026-12-20**, appspec **0.6.46**.
 
 Приоритеты:
 
@@ -56,6 +56,11 @@
 - 0.6.45: IPNS cache/negative cache, `APPSPEC_IPNS_TIMEOUT`, fallback на
   `APPSPEC_IPNS_GATEWAY` (`/api/v0/name/resolve`, `/ipfs`, `/ipns`) для
   resolve/read/pull/show без локального `ipfs`, `repo resolve --trace`.
+- 0.6.46: федерация индексов — повторяемый `--repo`, `sources` в профилях,
+  слияние/дедупликация/конфликты (`--strict`, `--trace`), `show` из
+  выбранного источника, `verify` по каждому источнику; directory CID для
+  `repo show`/read (`meta.json`, `spec.appspec`, blob из дерева, IPNS на
+  directory CID, fallback на синтез).
 
 ## Осталось из прежнего плана
 
@@ -110,64 +115,105 @@
   `--repo ipns://NAME` и `--repo ipfs://CID`.
 - `repo show --spec` / `--sif` через `ipfs_cid` версии (SIF-лейблы или
   bundle-blob).
+- Directory CID: index из `<cid>/index.json`, `repo show` берёт настоящие
+  `meta.json`/`spec.appspec`/blob из дерева, IPNS на directory CID и прямой
+  gateway `/ipns/<name>/<path>`; fallback на синтез из индекса и SIF-лейблы.
 - IPNS: кэш resolved CID + negative cache, `APPSPEC_IPNS_TIMEOUT`,
   fallback на `APPSPEC_IPNS_GATEWAY` (`/api/v0/name/resolve`, `/ipfs/<cid>`,
   `/ipns/<name>/index.json`) для `resolve`/read/pull/show без локального
   `ipfs`, `repo resolve --trace`.
+- Федерация индексов: повторяемый `--repo`/`--root` для `ls`/`search`/
+  `show`/`verify`, профили с `sources`, слияние пакетов/версий, дедупликация
+  по sha256, конфликты по принципу «первый источник побеждает» + `--strict`,
+  `--trace` и JSON `sources`/`conflicts`.
+- Встроенный IPFS (offline + gateway): `IpfsBackend` (`external` CLI +
+  `embedded`), `[ipfs] backend = "external" | "embedded"` / `store`,
+  blockstore CIDv1 raw/dag-pb, pin/gc, CARv1 export/import, ed25519 IPNS
+  keygen/publish/resolve, `repo ipfs id|gc|keygen|export-car|import-car|
+  gateway`; read-only HTTP gateway только на loopback/Unix socket
+  (`/ipfs/<cid>`, `/ipns/<name>`, `/api/v0/name/resolve`); `publish --ipns
+  --pin-all`, `pull`, `resolve` и read-команды работают без kubo.
+- Сетевой доступ embedded: opt-in `[ipfs] network = "http"` + `peers`
+  allowlist (env `APPSPEC_IPFS_NETWORK`/`APPSPEC_IPFS_PEERS`), загрузка
+  недостающих блоков `/ipfs/<cid>` с проверкой sha256 по CID и IPNS resolve
+  через `/api/v0/name/resolve`; по умолчанию offline.
+- Короткий путь интеграции с kubo (клиентский seed полученного из IPFS):
+  переключатель `repos.toml::share = "on"|true|"off"|false|"ask"` (env
+  `APPSPEC_IPFS_SHARE`, CLI `--share-ipfs`/`--no-share-ipfs`); read-команды
+  (`ls/search/show/verify`) сидят полученные index/directory/метаданные,
+  pull/run/install — root CID + SIF/bundle/manifest/зависимости; всё
+  пинится в локальном kubo (`ipfs pin add` / `add --pin`) и анонсируется
+  (`ipfs routing provide`); `repo share PKG:VER` — клиентский кэш, не
+  публикация в репозиторий (публикация — только админ репо).
 - Site: список IPNS-gateway с fallback, mixed-content/прокси, `pages-refresh`
   по расписанию.
+- Overlay-сети (Yggdrasil/Mycelium): клиентские схемы `ygg://`/`yggdrasil://`/
+  `mycelium://` в `--from`, `--repo`, профилях и `$APPSPEC_REPO`; IPv6 HTTP
+  клиент (скобочный хост); `repo serve --listen ygg://[addr]:port`; overlay-
+  IPv6 loopback тесты; `onion://`/`i2p://` — явная ошибка о proxy.
 
 ### Осталось (в порядке приоритета)
 
-1. **Федерация индексов**
-   - несколько IPNS/HTTP-источников для read-команд (`ls`/`search`/`show`/
-     `verify`) и профилей, а не только fallback-цепочка в `pull`;
-   - выбор/слияние версий между федеративными индексами, диагностика
-     конфликтов и источник каждой версии.
-2. **Repo через IPFS/HTTP gateway: directory CID**
-   - `repo show` берёт настоящий `meta.json` из directory CID, если
-     репозиторий опубликован деревом; fallback на синтез из индекса уже есть.
-3. **Встроенный IPFS** (см. ниже).
-4. **Legacy `source.ipfs`** — удалить в v2 с миграцией на `source.ipns`/`url`.
-5. **Overlay underlay** — Yggdrasil/Mycelium как транспорт для Bitswap (см.
-   раздел Overlay-сети).
+1. **Встроенный IPFS: Bitswap/DHT/provider** — полноценная pure-Rust нода
+   вынесена в отдельный backlog: план и ТЗ —
+   [`openspec/changes/add-ipfs-p2p-node/`](../openspec/changes/add-ipfs-p2p-node/proposal.md)
+   (`proposal.md`, `design.md`, `tasks.md`). Короткий путь для сети —
+   интеграция с kubo (`repo share` + `--share-ipfs`).
+2. **Legacy `source.ipfs`** — удалить в v2 с миграцией на `source.ipns`/`url`.
+3. **Overlay underlay / Tor-I2P:** proxy в профилях (`socks5h://` для
+   `.onion`, HTTP proxy для `.i2p`), серверная публикация onion/I2P, underlay
+   для Bitswap (Yggdrasil/Mycelium клиент+сервер уже готовы).
 
 ### Встроенный IPFS
 
 **Цель:** `appspec repo publish --ipns --pin-all` и `pull` работают без
 внешнего `ipfs` binary и без запущенного kubo.
 
-Два варианта, выбрать после spike:
+Выбран **A. In-process Rust IPFS (offline)** — без новых внешних
+зависимостей: собственный blockstore и минимальный UnixFS/CAR/IPNS-слой.
+Sidecar kubo не нужен.
 
-- **A. In-process Rust IPFS**
-  - blockstore + CIDv1 (raw/dag-pb, sha2-256), pin/gc, CAR import/export;
-  - HTTP gateway (read-only) и локальный API;
-  - IPNS key gen/publish/resolve;
-  - Bitswap/DHT/provider — опционально, по умолчанию private/offline.
-- **B. Embedded kubo sidecar**
-  - appspec управляет приватным kubo-процессом (Unix socket, отдельный repo,
-    auto-start/stop), бинарь поставляется отдельно/пакетом;
-  - проще для 100% совместимости, но не «in-process».
+Что сделано (0.6.46):
 
-План:
+- **Spike/решение:** A (in-process offline), networking отложен.
+- **Абстракция backend:** `IpfsBackend` trait (`add`, `cat`, `pin`, `gc`,
+  `name publish/resolve`, `id`), реализации `ExternalBackend` (kubo CLI) и
+  `EmbeddedStore`.
+- **Embedded offline:** blockstore CIDv1 raw/dag-pb (sha2-256), pin/gc,
+  CARv1 export/import, ed25519 IPNS keygen/publish/resolve (локальные
+  подписанные записи).
+- **Интеграция:** `[ipfs] backend = "external" | "embedded"`, `store`
+  (плюс env `APPSPEC_IPFS_BACKEND`/`APPSPEC_IPFS_STORE`); `repo pin`,
+  `publish --ipns --pin-all`, `pull --from ipns://|ipfs://`, `resolve`,
+  read-команды и `bundle` публикация без `ipfs` в PATH; `repo ipfs
+  id|gc|keygen|export-car|import-car`.
+- **Безопасность и gateway:** отдельный `<store>`, read-only HTTP gateway
+  `repo ipfs gateway` только на loopback TCP (`127.0.0.1`/`::1`/`localhost`)
+  или Unix-сокете (`0600`), публичный bind отклоняется; маршруты
+  `/ipfs/<cid>`, `/ipns/<name>`, `/api/v0/name/resolve`.
+- **Networking (opt-in HTTP peers):** `[ipfs] network = "http"` + `peers`
+  allowlist; недостающие блоки тянутся с пиров `/ipfs/<cid>` с проверкой
+  sha256 по CID и кэшируются в store, IPNS resolve — через
+  `/api/v0/name/resolve`. По умолчанию offline.
 
-1. **Spike** (1–2 дня): оценить `rust-ipfs`/`iroh`/`libp2p` на совместимость
-   CID/IPNS; зафиксировать решение.
-2. **Абстракция backend:** `IpfsBackend` trait (`add`, `cat`, `pin`, `gc`,
-   `name publish/resolve`, `id`); текущий CLI kubo — первый backend.
-3. **Embedded offline:** blockstore, pin, CAR, gateway, IPNS keys.
-4. **Networking:** Bitswap/DHT/provider, allowlist, opt-in.
-5. **Интеграция:** `[ipfs] backend = "external" | "embedded"`,
-   `publish --ipns --pin-all` без `ipfs` в PATH.
-6. **Безопасность:** gateway только loopback/Unix socket, отдельный repo,
-   запрет публичного API по умолчанию.
+Осталось по встроенному IPFS:
 
-Критерии:
+- **Bitswap/DHT/provider (P2P):** вынесено в отдельный backlog-план и ТЗ —
+  [`openspec/changes/add-ipfs-p2p-node/`](../openspec/changes/add-ipfs-p2p-node/proposal.md).
+  Текущая сборка закрывает сетевой сценарий через kubo (`repo share`:
+  pin + `routing provide`) и opt-in HTTP peers allowlist.
+- Проверка CIDv1 dag-pb на реальном kubo в CI с `ipfs` binary (raw-CID уже
+  покрыт; dag-pb реализован по спецификации UnixFS; опциональный тест
+  добавлен и пропускается без `ipfs`).
+
+Критерии (выполнено в 0.6.46):
 
 - тест: publish → IPNS resolve → pull на встроенном backend без kubo;
-- CID совместим с kubo для SIF/index;
-- `appspec cache`/`repo gc` не удаляют pinned;
-- миграция external → embedded через CAR.
+- CID raw совместим с kubo, dag-pb — по спецификации UnixFS (chunker 256 KiB,
+  raw-leaves, balanced, sha2-256);
+- `appspec cache`/`repo gc` не удаляют pinned, `repo ipfs gc` сохраняет
+  pinned-замыкание;
+- миграция external → embedded через CARv1 (`repo ipfs import-car`).
 
 ## Новые направления
 
@@ -369,20 +415,23 @@ appspec repo serve --listen i2p --i2p-proxy 127.0.0.1:4444
 
 Фазы:
 
-1. **Transport abstraction**
-   - `RepoTransport`: HTTP/HTTPS, IPFS/IPNS, OCI, overlay;
-   - proxy-поддержка в профилях: `socks5h://` (Tor), HTTP-прокси (I2P);
-   - схемы URL, таймауты, TLS/redirect policy, тесты с mock-прокси.
-2. **Клиент**
-   - Yggdrasil/Mycelium: обычный HTTP по IPv6, выбор локального адреса;
-   - Tor: `HTTP over SOCKS5`, `.onion` только через proxy;
-   - I2P: HTTP proxy, `.i2p`/b32-адреса;
-   - `--from`, `--profile`, `$APPSPEC_REPO` и `repos.toml`.
-3. **Сервер/публикация**
-   - Yggdrasil/Mycelium: bind на overlay-IPv6, вывод готового URL;
+1. **Transport abstraction** — частично (Yggdrasil/Mycelium)
+   - `overlay::normalize_http_url` + IPv6-скобочный HTTP-клиент;
+   - proxy-поддержка в профилях: `socks5h://` (Tor), HTTP-прокси (I2P) —
+     осталось;
+   - схемы URL, таймауты, TLS/redirect policy, тесты — для overlay/IPv6 есть.
+2. **Клиент** — частично (Yggdrasil/Mycelium)
+   - Yggdrasil/Mycelium: HTTP по IPv6, `--from`, `--repo`, `$APPSPEC_REPO`,
+     `repos.toml` — готово;
+   - Tor: `HTTP over SOCKS5`, `.onion` только через proxy — осталось;
+   - I2P: HTTP proxy, `.i2p`/b32-адреса — осталось.
+3. **Сервер/публикация** — частично
+   - Yggdrasil/Mycelium: `repo serve --listen ygg://[addr]:port` /
+     `mycelium://...`, bind на overlay-IPv6, вывод адреса — готово;
    - Tor: `ADD_ONION` через ControlPort (ephemeral или persistent key),
-     `--onion-target-port`; либо генерация `torrc`-сниппета;
-   - I2P: server tunnel через i2pd `tunnels.conf` или генерация сниппета;
+     `--onion-target-port`; либо генерация `torrc`-сниппета — осталось;
+   - I2P: server tunnel через i2pd `tunnels.conf` или генерация сниппета —
+     осталось;
    - `repo serve` печатает `.onion`/`.i2p`/IPv6-адрес и проверяет
      доступность локально.
 4. **Публикация и доверие**

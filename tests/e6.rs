@@ -202,6 +202,7 @@ fn default_opts() -> pull::PullOpts {
         sif_out: None,
         trusted_key: None,
         allow_unsigned: true,
+        share_consent: Default::default(),
     }
 }
 

@@ -15,14 +15,18 @@ pub mod index_build;
 pub mod inspect;
 pub mod installed;
 pub mod ipfs;
+pub mod ipfs_embedded;
+pub mod ipfs_gateway;
 pub mod layout;
 pub mod meta;
 pub mod oci;
+pub mod overlay;
 pub mod pin;
 pub mod pull;
 pub mod push;
 pub mod run_package;
 pub mod server;
+pub mod share;
 pub mod sign;
 pub mod tls;
 pub mod util;
@@ -70,6 +74,11 @@ pub enum RepoCommand {
     Verify(commands::VerifyArgs),
     /// Пиннить блобы в IPFS и заполнить отсутствующие ipfs_cid
     Pin(commands::PinArgs),
+    /// Сделать локальный пакет доступным через локальный kubo/IPFS (pin + provide)
+    Share(commands::ShareArgs),
+    /// Встроенный IPFS: id/gc/keygen/CAR import-export
+    #[command(subcommand)]
+    Ipfs(commands::IpfsCommand),
     /// Управление токенами сервера
     #[command(subcommand)]
     Token(commands::TokenCommand),
@@ -102,6 +111,8 @@ pub fn run(cmd: RepoCommand) -> Result<i32> {
         RepoCommand::ExportOci(a) => commands::export_oci(a),
         RepoCommand::Verify(a) => commands::verify(a),
         RepoCommand::Pin(a) => commands::pin_cmd(a),
+        RepoCommand::Share(a) => commands::share_cmd(a),
+        RepoCommand::Ipfs(c) => commands::ipfs(c),
         RepoCommand::Token(c) => commands::token(c),
         RepoCommand::MigrateConfig(a) => commands::migrate_config(a),
         RepoCommand::Server(c) => commands::server(c),
@@ -112,7 +123,7 @@ pub fn run(cmd: RepoCommand) -> Result<i32> {
 pub fn default_root() -> std::path::PathBuf {
     if let Ok(v) = std::env::var("APPSPEC_REPO") {
         if !v.is_empty() {
-            if v.starts_with("http://") || v.starts_with("https://") || v.starts_with("ipfs://") {
+            if overlay::is_url_like(&v) {
                 // URL — не путь; локальные команды используют XDG.
             } else if v.starts_with('/') || v.starts_with('~') || v.starts_with('.') {
                 return config::expand_user_path(std::path::Path::new(&v));
@@ -120,7 +131,7 @@ pub fn default_root() -> std::path::PathBuf {
                 // Может быть профилем.
                 if let Ok((_, cc)) = config::find_client_config(None) {
                     if let Some(p) = cc.profile(&v) {
-                        if let Some(path) = &p.source.path {
+                        if let Some(path) = p.local_path() {
                             return path.clone();
                         }
                         // URL/IPFS-профиль — не для локальных команд.

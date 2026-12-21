@@ -102,10 +102,11 @@ fn add_from_blob(
     total: usize,
     label: &str,
     eta: &str,
+    backend: &ipfs::Backend,
 ) -> PerEntry {
     let mut s = PerEntry::default();
     let t = Instant::now();
-    match ipfs::add_file(blob, true) {
+    match backend.add_file(blob, true, 600) {
         Ok(actual) => {
             if let Some(exp) = expected_cid {
                 if actual != exp {
@@ -191,6 +192,7 @@ fn pin_bundle_artifact(
     eta: &str,
     pinned_set: &HashSet<String>,
     s: &mut PerEntry,
+    backend: &ipfs::Backend,
 ) -> Option<String> {
     let prefix = format!("[{}/{}] {} [{}]", idx, total, label, kind);
     if let Some(exp) = expected {
@@ -208,7 +210,7 @@ fn pin_bundle_artifact(
                 }
                 return None;
             }
-            match ipfs::add_file(blob, true) {
+            match backend.add_file(blob, true, 600) {
                 Ok(actual) if actual == exp => {
                     s.added += 1;
                     if opts.progress {
@@ -238,7 +240,7 @@ fn pin_bundle_artifact(
                 }
             }
         } else {
-            let is_local = ipfs::is_local_block(exp).unwrap_or(false);
+            let is_local = backend.is_local_block(exp).unwrap_or(false);
             if !is_local && !opts.dht {
                 s.skipped_not_local += 1;
                 if opts.progress {
@@ -263,7 +265,7 @@ fn pin_bundle_artifact(
                 }
                 return None;
             }
-            match ipfs::pin_with_timeout(exp, opts.pin_timeout_secs) {
+            match backend.pin(exp, opts.pin_timeout_secs) {
                 Ok(()) => {
                     s.pinned_new += 1;
                     if opts.progress {
@@ -299,7 +301,7 @@ fn pin_bundle_artifact(
             }
             return None;
         }
-        match ipfs::add_file(blob, true) {
+        match backend.add_file(blob, true, 600) {
             Ok(actual) => {
                 s.added += 1;
                 if opts.progress {
@@ -328,6 +330,7 @@ fn pin_bundle_one(
     total: usize,
     elapsed_ms: u128,
     pinned_set: &HashSet<String>,
+    backend: &ipfs::Backend,
 ) -> PerEntry {
     let mut s = PerEntry::default();
     let ver_key = format!("{}-{}", meta.version, meta.release);
@@ -360,6 +363,7 @@ fn pin_bundle_one(
             &eta,
             pinned_set,
             &mut s,
+            backend,
         )
     };
     let new_manifest = if manifest_sha.is_empty() {
@@ -386,6 +390,7 @@ fn pin_bundle_one(
             &eta,
             pinned_set,
             &mut s,
+            backend,
         )
     };
 
@@ -434,6 +439,7 @@ fn pin_one(
     total: usize,
     elapsed_ms: u128,
     pinned_set: &HashSet<String>,
+    backend: &ipfs::Backend,
 ) -> PerEntry {
     let mut s = PerEntry::default();
     let ver_key = format!("{}-{}", meta.version, meta.release);
@@ -441,7 +447,7 @@ fn pin_one(
     let eta = format_eta(idx, total, elapsed_ms);
     if meta.is_bundle() {
         return pin_bundle_one(
-            root_path, meta_path, meta, opts, idx, total, elapsed_ms, pinned_set,
+            root_path, meta_path, meta, opts, idx, total, elapsed_ms, pinned_set, backend,
         );
     }
     let blob = util::blob_path(root_path, &meta.sif_sha256);
@@ -484,7 +490,9 @@ fn pin_one(
                 eta
             );
         }
-        return add_from_blob(&blob, meta_path, meta, None, opts, idx, total, &label, &eta);
+        return add_from_blob(
+            &blob, meta_path, meta, None, opts, idx, total, &label, &eta, backend,
+        );
     }
 
     // 2. cid = Some
@@ -534,11 +542,12 @@ fn pin_one(
             total,
             &label,
             &eta,
+            backend,
         );
     }
 
     // 2c. blob file missing, block in blockstore → pin add (fast)
-    let is_local = ipfs::is_local_block(&cid).unwrap_or(false);
+    let is_local = backend.is_local_block(&cid).unwrap_or(false);
     let hint = if is_local { "local" } else { "DHT" };
 
     if !is_local && !opts.dht {
@@ -585,7 +594,7 @@ fn pin_one(
         );
     }
     let t = Instant::now();
-    match ipfs::pin_with_timeout(&cid, opts.pin_timeout_secs) {
+    match backend.pin(&cid, opts.pin_timeout_secs) {
         Ok(()) => {
             s.pinned_new = 1;
             if opts.progress {
@@ -625,7 +634,8 @@ fn pin_one(
 }
 
 pub fn pin_all(root: &RepoRoot, opts: &PinOpts) -> Result<PinStats> {
-    if !ipfs::which_ipfs() {
+    let backend = ipfs::backend_for_root(root)?;
+    if !backend.is_available() {
         anyhow::bail!(
             "`{}` not found in PATH; required for `repo pin` (set APPSPEC_IPFS to override)",
             ipfs::ipfs_bin()
@@ -633,7 +643,7 @@ pub fn pin_all(root: &RepoRoot, opts: &PinOpts) -> Result<PinStats> {
     }
 
     // 1. batch pinned list (1 call, 30s timeout)
-    let pinned_set = match ipfs::list_pinned() {
+    let pinned_set = match backend.list_pinned() {
         Ok(s) => s,
         Err(e) => {
             if opts.progress {
@@ -696,6 +706,7 @@ pub fn pin_all(root: &RepoRoot, opts: &PinOpts) -> Result<PinStats> {
         ..Default::default()
     }));
     let opts_arc = Arc::new(opts.clone());
+    let backend_arc = Arc::new(backend);
     let start_all = Instant::now();
     let (tx, rx) = mpsc::channel::<(usize, Vec<String>)>();
 
@@ -707,6 +718,7 @@ pub fn pin_all(root: &RepoRoot, opts: &PinOpts) -> Result<PinStats> {
         let rp = root_path.clone();
         let o = Arc::clone(&opts_arc);
         let ps = Arc::clone(&pinned_arc);
+        let be = Arc::clone(&backend_arc);
         let tx = tx.clone();
         handles.push(thread::spawn(move || -> Result<()> {
             loop {
@@ -719,7 +731,7 @@ pub fn pin_all(root: &RepoRoot, opts: &PinOpts) -> Result<PinStats> {
                 };
                 let i = d.fetch_add(1, Ordering::SeqCst) + 1;
                 let elapsed_ms = start_all.elapsed().as_millis();
-                let mut one = pin_one(&rp, &meta_path, &meta, &o, i, total, elapsed_ms, &ps);
+                let mut one = pin_one(&rp, &meta_path, &meta, &o, i, total, elapsed_ms, &ps, &be);
                 let lines = std::mem::take(&mut one.lines);
                 let _ = tx.send((i, lines));
                 let mut guard = a.lock().map_err(|_| anyhow!("stats lock"))?;

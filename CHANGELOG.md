@@ -5,6 +5,78 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.46] - 2026-12-20
+
+### Added
+
+- **Federated repository sources.** `repo ls`, `search`, `show` and `verify`
+  accept repeatable `--repo`/`--root` flags and profiles may define
+  `[[repos.sources]]` alongside `source`. Indexes are merged: identical
+  versions are deduplicated with per-version `sources`, conflicting
+  `name:version-release` entries keep the first source and emit a warning
+  (or fail with `--strict`), and JSON output exposes `sources`/`conflicts`.
+  `show` reads `--spec`/`--sif` from the selected origin; `verify` checks
+  every source; `--trace` prints source/conflict diagnostics.
+- **Directory CID support for IPFS/IPNS repositories.** `repo ls`/`search`/
+  `show`/`verify` and `repo pull --from ipfs://|ipns://` accept a directory
+  CID (`<cid>/index.json`) as well as a raw index CID. `repo show` reads real
+  `packages/<pkg>/<ver>/meta.json` and `spec.appspec` from the published tree
+  and can fetch `--sif` from `blobs/sha256/...` without `ipfs_cid`, including
+  IPNS names pointing at a directory CID (with `/ipns/<name>/<path>` gateway
+  fallback). Missing tree files fall back to synthesized index metadata and
+  SIF-label/bundle spec extraction as before.
+- **Embedded offline IPFS backend.** New `IpfsBackend` abstraction with
+  `ExternalBackend` (kubo CLI) and `EmbeddedStore`; `[ipfs] backend =
+  "external" | "embedded"` and `store` (also `APPSPEC_IPFS_BACKEND`/
+  `APPSPEC_IPFS_STORE`). The embedded store supports CIDv1 raw/dag-pb
+  (UnixFS, sha2-256), pin/gc, CARv1 export/import and ed25519 IPNS
+  keygen/publish/resolve via signed local records, so `repo pin`,
+  `publish --ipns --pin-all`, `pull --from ipns://|ipfs://`, `resolve` and
+  read commands work without `kubo`. New `repo ipfs id|gc|keygen|export-car|
+  import-car` commands (and `resolve --config`/`--root` backend selection);
+  CAR import provides external → embedded migration.
+- **Read-only HTTP gateway for embedded IPFS.** `repo ipfs gateway` serves
+  `/ipfs/<cid>`, `/ipns/<name>` (`/index.json`) and
+  `/api/v0/name/resolve?arg=<name>` from the embedded store. TCP binds are
+  restricted to loopback (`127.0.0.1`, `::1`, `localhost`); public addresses
+  are rejected, and `--unix PATH` binds a `0600` Unix socket. Clients can use
+  it through `APPSPEC_IPNS_GATEWAY` without local kubo.
+- **Opt-in HTTP peers for embedded IPFS.** `[ipfs] network = "http"` plus a
+  non-empty `peers` allowlist (or `APPSPEC_IPFS_NETWORK`/`APPSPEC_IPFS_PEERS`)
+  lets the embedded backend fetch missing blocks from allowlisted HTTP(S)
+  peers (`/ipfs/<cid>`, sha256 verified against the requested CID and cached
+  locally) and resolve unknown IPNS names via `/api/v0/name/resolve`. The
+  default remains offline; `network = "http"` without `peers` and `peers`
+  without `network = "http"` are rejected by config validation.
+- **Yggdrasil/Mycelium overlay URLs for repo transport.** `ygg://[ipv6]:port`,
+  `yggdrasil://` and `mycelium://` origins are accepted by `--from`, `--repo`,
+  `repo push --to`, profiles `source.url` and `$APPSPEC_REPO`, normalized to
+  HTTP over IPv6; `repo serve --listen ygg://[addr]:port` /
+  `mycelium://...` binds overlay IPv6. Bracketed IPv6 hosts are supported in
+  repo/site HTTP clients. `onion://` and `i2p://` return explicit proxy-
+  required errors (proxy support remains future work).
+- **Client-side seeding of content fetched from IPFS via local kubo.**
+  New client setting `share = "on"|true|"off"|false|"ask"` (default `off`)
+  in `repos.toml`, env `APPSPEC_IPFS_SHARE=on|off|true|false|ask` and CLI
+  overrides `--share-ipfs`/`--no-share-ipfs` on `repo pull`, `appspec run`
+  and `appspec install` (priority CLI → env → client config → off; `ask`
+  prompts on a TTY). This is strictly client-side distribution: it never
+  writes to the repository or changes `index.json`/`meta.json` — publishing
+  to a repository remains admin-only (`repo add/publish`, token push).
+  With share on, read commands (`ls`/`search`/`show`/`verify`) pin and
+  announce received index/directory/metadata blocks (and blobs fetched by
+  `show --sif/--spec`); `pull`/`run`/`install` seed the source
+  index/directory root CID plus SIF/bundle/manifest artifacts and bundle
+  repo dependencies. Objects are pinned in local kubo (`ipfs pin add` /
+  `ipfs add --pin`) with CID verification against `meta.json` and
+  announced via `ipfs routing provide <cid>`; nothing is announced if an
+  artifact CID mismatches. New manual `appspec repo share PKG:VER` command
+  seeds an already-cached client package (not a repository publication).
+  Embedded backend pins locally and emits a warning that DHT provider
+  announce is unavailable. Pure-Rust P2P node (libp2p/Bitswap/Kademlia/
+  standard IPNS) is split into the backlog OpenSpec change
+  `add-ipfs-p2p-node` (`proposal.md`, `design.md`, `tasks.md`).
+
 ## [0.6.45] - 2026-12-19
 
 ### Changed

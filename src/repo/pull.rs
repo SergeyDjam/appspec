@@ -16,6 +16,9 @@ pub struct PullOpts {
     pub sif_out: Option<PathBuf>,
     pub trusted_key: Option<PathBuf>,
     pub allow_unsigned: bool,
+    /// Разрешение пользователя сделать полученный из сети IPFS/IPNS пакет
+    /// доступным через локальный kubo/IPFS (pin + provider announce).
+    pub share_consent: super::share::ShareConsent,
 }
 pub fn pull(local_root: &RepoRoot, name_ver: &str, opts: PullOpts) -> Result<()> {
     let (name, ver) = name_ver
@@ -31,7 +34,22 @@ pub fn pull(local_root: &RepoRoot, name_ver: &str, opts: PullOpts) -> Result<()>
         let mut errors: Vec<String> = Vec::new();
         for (i, src) in opts.sources.iter().enumerate() {
             match pull_one(local_root, &name, ver, src, &opts) {
-                Ok(()) => return Ok(()),
+                Ok(extra_cids) => {
+                    if super::share::is_network_origin(src)
+                        && !opts.spec_only
+                        && opts.sif_out.is_none()
+                    {
+                        let _ = super::share::maybe_share_after_pull(
+                            local_root,
+                            &name,
+                            ver,
+                            src,
+                            &extra_cids,
+                            opts.share_consent,
+                        )?;
+                    }
+                    return Ok(());
+                }
                 Err(e) => {
                     let msg = format!("source #{} `{}`: {:#}", i + 1, src, e);
                     if opts.sources.len() > 1 {
@@ -51,7 +69,18 @@ pub fn pull(local_root: &RepoRoot, name_ver: &str, opts: PullOpts) -> Result<()>
     }
 
     if opts.via.as_deref() == Some("ipfs") {
-        return pull_via_ipfs(local_root, &name, ver, &opts);
+        pull_via_ipfs(local_root, &name, ver, &opts)?;
+        if !opts.spec_only && opts.sif_out.is_none() {
+            let _ = super::share::maybe_share_after_pull(
+                local_root,
+                &name,
+                ver,
+                "ipfs (via local index)",
+                &[],
+                opts.share_consent,
+            )?;
+        }
+        return Ok(());
     }
 
     bail!("repo pull requires --from URL|PATH|ipns://, --profile NAME, or --via ipfs")
@@ -63,24 +92,34 @@ fn pull_one(
     ver: &str,
     from: &str,
     opts: &PullOpts,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     if let Some(url) = from.strip_prefix("oci://") {
         let full = format!("oci://{}", url);
-        return pull_from_oci(local_root, name, ver, &full, opts);
+        pull_from_oci(local_root, name, ver, &full, opts)?;
+        return Ok(Vec::new());
     }
     if from.starts_with("https://") {
         bail!("https:// not supported in v1 (use http:// or reverse proxy)");
     }
     if let Some(cid) = from.strip_prefix("ipfs://") {
-        return pull_from_ipfs_index(local_root, name, ver, cid, opts);
+        pull_from_ipfs_index(local_root, name, ver, cid, opts)?;
+        return Ok(vec![cid.to_string()]);
     }
     if let Some(ipns) = from.strip_prefix("ipns://") {
-        return pull_from_ipns(local_root, name, ver, ipns, opts);
+        let index_cid = pull_from_ipns(local_root, name, ver, ipns, opts)?;
+        return Ok(index_cid.into_iter().collect());
+    }
+    if super::overlay::is_overlay_url(from) {
+        let normalized = super::overlay::normalize_http_url(from)?;
+        pull_from_http(local_root, name, ver, &normalized, opts)?;
+        return Ok(Vec::new());
     }
     if from.starts_with("http://") {
-        return pull_from_http(local_root, name, ver, from, opts);
+        pull_from_http(local_root, name, ver, from, opts)?;
+        return Ok(Vec::new());
     }
-    pull_from_path(local_root, name, ver, Path::new(from), opts)
+    pull_from_path(local_root, name, ver, Path::new(from), opts)?;
+    Ok(Vec::new())
 }
 // ===========================================================================
 // HTTP
@@ -258,7 +297,8 @@ fn pull_from_path(
 // ===========================================================================
 
 fn pull_via_ipfs(local_root: &RepoRoot, name: &str, ver: &str, opts: &PullOpts) -> Result<()> {
-    if !super::ipfs::which_ipfs() {
+    let backend = super::ipfs::backend_for_root(local_root)?;
+    if !backend.is_available() {
         bail!(
             "`{}` not found in PATH; required for --via ipfs",
             super::ipfs::ipfs_bin()
@@ -304,8 +344,9 @@ fn pull_from_ipfs_index(
     index_cid: &str,
     opts: &PullOpts,
 ) -> Result<()> {
+    let backend = super::ipfs::backend_for_root(local_root)?;
     super::ipfs::validate_cid(index_cid)?;
-    let index_bytes = super::ipfs::cat_or_gateway(index_cid)
+    let (index_bytes, _is_dir) = super::ipfs::fetch_index_for_cid_with(&backend, index_cid)
         .with_context(|| format!("ipfs cat {} (index.json)", index_cid))?;
     let index_text =
         std::str::from_utf8(&index_bytes).context("parsing IPFS index.json: not valid UTF-8")?;
@@ -349,9 +390,10 @@ fn pull_from_ipns(
     ver: &str,
     ipns_name: &str,
     opts: &PullOpts,
-) -> Result<()> {
-    let (index_bytes, index_cid) =
-        super::ipfs::fetch_ipns_index(ipns_name, super::ipfs::default_timeout())
+) -> Result<Option<String>> {
+    let backend = super::ipfs::backend_for_root(local_root)?;
+    let (index_bytes, index_cid, _is_dir) =
+        super::ipfs::fetch_ipns_index_with(&backend, ipns_name, super::ipfs::default_timeout())
             .with_context(|| format!("resolve ipns://{}", ipns_name))?;
     let index_text =
         std::str::from_utf8(&index_bytes).context("IPNS index.json is not valid UTF-8")?;
@@ -373,7 +415,8 @@ fn pull_from_ipns(
         .get(ver)
         .ok_or_else(|| anyhow!("{}:{} not in IPNS index (ipns://{})", name, ver, ipns_name))?;
     if v.is_bundle() {
-        return pull_bundle_from_ipfs(local_root, name, ver, v, &index, index_cid.as_deref(), opts);
+        pull_bundle_from_ipfs(local_root, name, ver, v, &index, index_cid.as_deref(), opts)?;
+        return Ok(index_cid);
     }
 
     let cid = v.ipfs_cid.as_deref().ok_or_else(|| {
@@ -384,7 +427,8 @@ fn pull_from_ipns(
         )
     })?;
 
-    pull_blob_from_ipfs(local_root, name, ver, cid, v, opts)
+    pull_blob_from_ipfs(local_root, name, ver, cid, v, opts)?;
+    Ok(index_cid)
 }
 fn pull_blob_from_ipfs(
     local_root: &RepoRoot,
@@ -394,10 +438,11 @@ fn pull_blob_from_ipfs(
     v: &IndexVersion,
     opts: &PullOpts,
 ) -> Result<()> {
+    let backend = super::ipfs::backend_for_root(local_root)?;
     super::ipfs::validate_cid(cid)?;
 
-    let blob_bytes =
-        super::ipfs::cat_or_gateway(cid).with_context(|| format!("ipfs cat {}", cid))?;
+    let blob_bytes = super::ipfs::cat_or_gateway_with(&backend, cid)
+        .with_context(|| format!("ipfs cat {}", cid))?;
     let actual_sha = sha256_hex(&blob_bytes);
     if actual_sha != v.sif_sha256 {
         bail!(
@@ -590,6 +635,7 @@ fn pull_bundle_from_ipfs(
     if opts.sif_out.is_some() {
         bail!("`--sif` is not applicable to bundles");
     }
+    let backend = super::ipfs::backend_for_root(local_root)?;
     let spec_cid = v
         .ipfs_cid
         .as_deref()
@@ -598,8 +644,8 @@ fn pull_bundle_from_ipfs(
         .manifest_ipfs_cid
         .as_deref()
         .ok_or_else(|| anyhow!("no manifest_ipfs_cid for bundle {}:{}", name, ver))?;
-    let spec = super::ipfs::cat_or_gateway(spec_cid)?;
-    let manifest_bytes = super::ipfs::cat_or_gateway(manifest_cid)?;
+    let spec = super::ipfs::cat_or_gateway_with(&backend, spec_cid)?;
+    let manifest_bytes = super::ipfs::cat_or_gateway_with(&backend, manifest_cid)?;
     if sha256_hex(&spec) != v.spec_sha256 {
         bail!("bundle spec sha256 mismatch for {}:{}", name, ver);
     }

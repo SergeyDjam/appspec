@@ -33,6 +33,7 @@ pub struct AddOutcome {
 }
 
 pub fn add_one(root: &RepoRoot, p: AddParams) -> Result<AddOutcome> {
+    let backend = super::ipfs::backend_for_root(root)?;
     // 1. sha256 SIF
     let sif_bytes =
         std::fs::read(p.sif).with_context(|| format!("reading SIF {}", p.sif.display()))?;
@@ -196,7 +197,8 @@ pub fn add_one(root: &RepoRoot, p: AddParams) -> Result<AddOutcome> {
         .with_context(|| format!("computing local IPFS CID for {}", sif_sha))?;
 
     let ipfs_cid: Option<String> = if p.pin_ipfs {
-        let actual = super::ipfs::add_file(&blob, true)
+        let actual = backend
+            .add_file(&blob, true, 600)
             .with_context(|| format!("pinning blob {} to IPFS", blob.display()))?;
         if sif_size <= SMALL_CID_LIMIT && actual != expected {
             bail!(
@@ -208,8 +210,8 @@ pub fn add_one(root: &RepoRoot, p: AddParams) -> Result<AddOutcome> {
             );
         }
         Some(actual)
-    } else if super::ipfs::which_ipfs() {
-        match super::ipfs::add_file_only_hash(&blob) {
+    } else if backend.is_available() {
+        match backend.add_file_only_hash(&blob) {
             Ok(cid) => Some(cid),
             Err(e) => {
                 crate::log(format!(

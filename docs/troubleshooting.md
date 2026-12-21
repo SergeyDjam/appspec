@@ -567,6 +567,109 @@ appspec repo migrate-config /srv/repo
 * Для локальной операции: `--root PATH` или `--config PATH` побеждает env.
 * Для публикации: `repo push --to <url>`.
 
+## Клиентский seed не срабатывает при `share = "on"`
+
+**Симптом.** В `repos.toml` стоит `share = "on"` / `true`, но после
+`ls/show/pull/run/install` из IPFS/IPNS в лог kubo не попадают
+`pin add` / `routing provide`.
+
+**Причина.** Seed — клиентская настройка: она читается из `repos.toml`
+(`APPSPEC_REPO_CLIENT_CONFIG` / XDG) или env `APPSPEC_IPFS_SHARE`, а не из
+`repo-server.toml` (там только настройки репозитория/админа). Приоритет:
+CLI-флаг `--no-share-ipfs` → env `APPSPEC_IPFS_SHARE=off|false` →
+`repos.toml::share` → default `off`.
+
+**Решение.** Проверить эффективный режим и явно указать:
+```sh
+APPSPEC_IPFS_SHARE=on appspec repo ls --repo ipns://k51...
+APPSPEC_IPFS_SHARE=on appspec repo pull pkg:1.0-1 --from ipns://k51...
+# или
+appspec repo pull pkg:1.0-1 --from ipns://k51... --share-ipfs
+```
+На клиенте `share` только пинит/анонсирует полученные блоки и индексы; он
+не публикует и не изменяет содержимое репозитория.
+
+## `--share-ipfs` → `IPFS CID mismatch` / `backend is not available`
+
+**Симптом.** После `pull --from ipfs://... --share-ipfs` (или
+`repo share`) команда падает с `IPFS CID mismatch ... expected X, got Y`
+или `backend ... is not available`.
+
+**Причина.** `appspec` отказывается анонсировать объект, CID которого не
+совпадает с `ipfs_cid`/`manifest_ipfs_cid` из `meta.json` (защита от
+подмены/неверного chunker), либо локальный kubo/ipfs binary недоступен.
+
+**Решение.**
+
+1. Проверить локальный kubo: `ipfs id`, `APPSPEC_IPFS=/path/to/ipfs`.
+2. Если файл уже есть в blockstore kubo, `ipfs block stat <expected-cid>`
+   позволит закрепить именно его (`pin add`); иначе добавить файл тем же
+   kubo (`ipfs add --pin=true --raw-leaves --cid-version=1 <blob>`) и
+   сверить CID с `meta.json`.
+3. Для embedded backend анонс DHT не поддерживается: используйте
+   `repo ipfs gateway`/`[ipfs] network = "http" peers` или `--share-ipfs`
+   с external kubo.
+
+## `repo ipfs ...` → требуется `[ipfs] backend = "embedded"`
+
+**Симптом.** `appspec repo ipfs gc|keygen|export-car|import-car` падает с
+`requires [ipfs] backend = "embedded"`.
+
+**Причина.** Команда работает с встроенным blockstore, а активный backend —
+внешний `ipfs` CLI.
+
+**Решение.** Указать backend в `repo-server.toml`:
+
+```toml
+[ipfs]
+backend = "embedded"
+store   = "/var/lib/appspec/ipfs"
+```
+
+или передать `APPSPEC_IPFS_BACKEND=embedded` (`APPSPEC_IPFS_STORE` — если
+нужен нестандартный каталог) вместе с `--root`/`--config`.
+
+## `repo ipfs gateway` → `refusing to listen on non-loopback address`
+
+**Симптом.** Запуск gateway с `--listen 0.0.0.0:...` или внешним IP падает с
+`refusing to listen on non-loopback address`.
+
+**Причина.** Read-only gateway встроенного IPFS сознательно слушает только
+loopback (`127.0.0.1`, `::1`, `localhost`) или Unix-сокет (`--unix PATH`).
+
+**Решение.** Использовать `--listen 127.0.0.1:8844` и при необходимости
+проксировать снаружи отдельным reverse proxy с аутентификацией, либо
+`--unix /run/appspec-ipfs.sock`.
+
+## Встроенный IPFS: `block ... not found locally`
+
+**Симптом.** `embedded IPFS: block <cid> not found locally (offline backend
+has no DHT)` или `resolve ... not found` при `repo pull`/`resolve`.
+
+**Причина.** Встроенный backend offline: в его `<store>` нет нужного блока
+или IPNS-записи. Другой `store` (например, у источника и приёмника) или
+blob не был добавлен/запинен.
+
+**Решение.**
+
+1. Убедиться, что publisher и consumer используют один и тот же `store`
+   (или задать `APPSPEC_IPFS_STORE` для read-команд).
+2. Для publisher: `appspec repo publish --ipns --pin-all --config ...`.
+3. Для opt-in загрузки с доверенного HTTP-пира (например, встроенного
+   gateway другого узла):
+   ```toml
+   [ipfs]
+   backend = "embedded"
+   network = "http"
+   peers   = ["http://127.0.0.1:8844"]
+   ```
+   Блоки проверяются по sha256/CID; при `sha256 mismatch` пир исключается
+   из попытки.
+4. Для переноса из внешнего kubo: `ipfs dag export <index-cid> > repo.car`
+   и `appspec repo ipfs import-car repo.car --config ...`.
+5. Проверить pinned/блоки: `appspec repo ipfs id --config ...`,
+   `appspec repo ipfs gc --dry-run --config ...`.
+
 ## `repo publish --ipns`: `--ipns requires [ipfs].ipns_key`
 
 **Симптом.** `appspec repo publish --ipns` падает с сообщением:
@@ -630,19 +733,27 @@ appspec repo migrate-config /srv/repo
    и перезапуск daemon.
 
 
-## `repo ls --root ipns://...` → `ipfs not found in PATH`
+## `repo ls --root ipns://...` → `ipfs not found in PATH` / `resolve failed`
 
-**Симптом.** `appspec repo ls --repo ipns://k51...` падает с `ipns:// source
-requires ipfs binary in PATH`.
+**Симптом.** `appspec repo ls --repo ipns://k51...` падает с ошибкой
+локального `ipfs not found in PATH` или `resolve failed`.
 
-**Причина.** `ipns://` и `ipfs://` read-команды требуют `ipfs` binary
-(резолв + cat идут через локальный IPFS daemon). Без него индекс недоступен.
+**Причина.** `ipns://` и `ipfs://` read-команды пытаются использовать локальный
+`ipfs` binary, но могут работать через HTTP gateway, если он задан в
+`APPSPEC_IPNS_GATEWAY` (алиас `APPSPEC_IPFS_GATEWAY`). Без локального `ipfs`
+и без gateway индекс недоступен.
 
 **Решение.**
 
 ~~~sh
 # Установить IPFS или указать мок
 APPSPEC_IPFS=/path/to/ipfs appspec repo ls --repo ipns://k51...
+
+# Либо использовать HTTP IPNS/ipfs gateway
+APPSPEC_IPNS_GATEWAY=http://127.0.0.1:8080 appspec repo ls --repo ipns://k51...
+
+# Проверить, откуда берётся CID
+appspec repo resolve --trace k51...
 ~~~
 
 ## `pull --from ipns://` → `no ipfs_cid for X:Y in IPNS index`
@@ -666,10 +777,13 @@ appspec repo publish --ipns # опубликовать
 ## `repo show --root ipns://` → `no ipfs_cid`
 
 **Причина.** `repo show` без `--spec`/`--sif` работает по `index.json`.
-`--spec` и `--sif` требуют `ipfs_cid` у версии; старые версии могли быть
-опубликованы без `ipfs_cid`.
+Для raw index CID `--spec` и `--sif` требуют `ipfs_cid` у версии; старые
+версии могли быть опубликованы без `ipfs_cid`. Если репозиторий опубликован
+directory CID, `meta.json`/`spec.appspec`/блоб читаются из дерева и
+`ipfs_cid` не нужен.
 
-**Решение.** Запинить/переиндексировать и опубликовать:
+**Решение.** Либо публиковать репозиторий деревом (`ipfs add -r`), либо
+запинить/переиндексировать и опубликовать:
 
 ~~~sh
 appspec repo pin
@@ -682,6 +796,24 @@ appspec repo publish --ipns
 appspec repo pull <name>:<ver> --from ipns://k51... --root ~/.local/share/appspec/repo
 appspec repo show <name>:<ver> --root ~/.local/share/appspec/repo
 ~~~
+
+## `repo show --repo ipfs://<dir-cid>` показывает синтезированные метаданные
+
+**Симптом.** `repo show` возвращает `summary`/`license` из `index.json`, а не
+из `meta.json`, хотя репозиторий опубликован деревом.
+
+**Причина.** В дереве нет `packages/<pkg>/<ver>/meta.json` (или gateway
+отдаёт 404), либо источник указывает на raw index CID, а не на directory CID.
+Проверьте путь:
+
+~~~sh
+curl -fsS http://gateway/ipfs/<cid>/packages/<pkg>/<ver>/meta.json
+curl -fsS http://gateway/ipfs/<cid>/index.json
+~~~
+
+**Решение.** Перепубликовать корень репозитория целиком (`index.json`,
+`packages/`, `blobs/`) через `ipfs add -r` и использовать полученный
+directory CID либо IPNS-имя, указывающее на него.
 
 ## `repo publish --ipns` → warnings про `ipfs_cid` или `not pinned`
 

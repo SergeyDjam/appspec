@@ -95,6 +95,11 @@ impl ServerConfig {
     pub fn normalize(&mut self) -> Result<()> {
         self.repo.root = expand_user_path(&self.repo.root);
         self.signing.key = self.signing.key.as_ref().map(|p| expand_user_path(p));
+        self.ipfs.store = self
+            .ipfs
+            .store
+            .as_ref()
+            .map(|p| expand_user_path(p.as_path()));
         self.validate()
     }
 
@@ -129,6 +134,46 @@ impl ServerConfig {
                     "server config: [ipfs].ipns_name must be non-empty and contain no whitespace"
                 );
             }
+        }
+        if let Some(backend) = &self.ipfs.backend {
+            match backend.trim() {
+                "external" | "embedded" => {}
+                other => bail!(
+                    "server config: [ipfs].backend must be `external` or `embedded`, got `{}`",
+                    other
+                ),
+            }
+        }
+        if let Some(store) = &self.ipfs.store {
+            if store.as_os_str().is_empty() {
+                bail!("server config: [ipfs].store must not be empty");
+            }
+        }
+        if let Some(network) = &self.ipfs.network {
+            match network.trim() {
+                "offline" | "http" => {}
+                other => bail!(
+                    "server config: [ipfs].network must be `offline` or `http`, got `{}`",
+                    other
+                ),
+            }
+        }
+        for peer in &self.ipfs.peers {
+            validate_ipfs_peer(peer, "server config: [ipfs].peers")?;
+        }
+        let want_network = self
+            .ipfs
+            .network
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("offline");
+        if want_network == "http" && self.ipfs.peers.is_empty() {
+            bail!(
+                "server config: [ipfs].network = \"http\" requires non-empty [ipfs].peers allowlist"
+            );
+        }
+        if want_network != "http" && !self.ipfs.peers.is_empty() {
+            bail!("server config: [ipfs].peers is only allowed with [ipfs].network = \"http\"");
         }
         Ok(())
     }
@@ -186,12 +231,27 @@ pub struct ClientConfig {
     pub default: Option<String>,
     #[serde(default)]
     pub repos: Vec<RepoProfile>,
+    /// Клиентский seed полученных из IPFS/IPNS блоков/индексов/метаданных:
+    /// `on`/`true`, `off`/`false`, `ask`. Не публикует ничего в репозиторий.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<layout::ShareMode>,
+}
+
+/// Клиентская настройка seed из `repos.toml` (discovery-цепочка). Ошибки
+/// загрузки/отсутствие файла дают `None` — тогда работают env/CLI flags.
+pub fn client_share_mode() -> Option<layout::ShareMode> {
+    find_client_config(None).ok().and_then(|(_, cfg)| cfg.share)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RepoProfile {
     pub name: String,
+    #[serde(default)]
     pub source: RepoSourceTable,
+    /// Дополнительные источники для федерации read-команд.
+    /// Если заданы, `source` (если непустой) идёт первым, затем `sources`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<RepoSourceTable>,
     /// `env:VAR` | `file:PATH` | `keyring:SERVICE` | `literal:…`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
@@ -201,6 +261,32 @@ pub struct RepoProfile {
     pub trusted_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_unsigned: Option<bool>,
+}
+
+impl RepoProfile {
+    /// Упорядоченный список непустых источников профиля.
+    pub fn source_list(&self) -> Vec<&RepoSourceTable> {
+        let mut out = Vec::new();
+        if self.source.kind_count() > 0 {
+            out.push(&self.source);
+        }
+        for s in &self.sources {
+            if s.kind_count() > 0 {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    /// Локальный путь профиля, если есть.
+    pub fn local_path(&self) -> Option<PathBuf> {
+        self.source_list().into_iter().find_map(|s| s.path.clone())
+    }
+
+    /// HTTP URL профиля, если есть.
+    pub fn first_url(&self) -> Option<String> {
+        self.source_list().into_iter().find_map(|s| s.url.clone())
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -247,8 +333,10 @@ impl RepoSourceTable {
             );
         }
         if let Some(u) = &self.url {
-            if !u.starts_with("http://") && !u.starts_with("https://") {
-                bail!("{ctx}: source.url must start with http:// or https://, got `{u}`");
+            if !super::overlay::is_profile_url(u) {
+                bail!(
+                    "{ctx}: source.url must be http://, https://, ygg:// or mycelium://, got `{u}`"
+                );
             }
         }
         if let Some(i) = &self.ipns {
@@ -280,6 +368,24 @@ impl RepoSourceTable {
         }
         "?".into()
     }
+}
+
+pub(crate) fn validate_ipfs_peer(peer: &str, ctx: &str) -> Result<()> {
+    let p = peer.trim();
+    if p.is_empty() || p.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        bail!("{ctx}: peer URL must be non-empty without whitespace, got `{peer}`");
+    }
+    if !(p.starts_with("http://") || p.starts_with("https://")) {
+        bail!("{ctx}: peer URL must start with http:// or https://, got `{peer}`");
+    }
+    let rest = p
+        .strip_prefix("http://")
+        .or_else(|| p.strip_prefix("https://"))
+        .unwrap_or("");
+    if rest.is_empty() || rest.starts_with('/') {
+        bail!("{ctx}: peer URL has no host: `{peer}`");
+    }
+    Ok(())
 }
 
 fn validate_ipns_name(s: &str) -> Result<()> {
@@ -331,6 +437,11 @@ impl ClientConfig {
             if let Some(p) = &r.source.path {
                 r.source.path = Some(expand_user_path(p));
             }
+            for s in &mut r.sources {
+                if let Some(p) = &s.path {
+                    s.path = Some(expand_user_path(p));
+                }
+            }
         }
     }
 
@@ -350,7 +461,25 @@ impl ClientConfig {
             if !seen.insert(r.name.as_str()) {
                 bail!("client config: duplicate profile `{}`", r.name);
             }
-            r.source.validate(&format!("profile `{}`", r.name))?;
+            for s in &r.sources {
+                if s.kind_count() == 0 {
+                    bail!(
+                        "client config: profile `{}` has an empty entry in `sources`",
+                        r.name
+                    );
+                }
+                s.validate(&format!("profile `{}` sources", r.name))?;
+            }
+            let has_source = r.source.kind_count() > 0;
+            if !has_source && r.sources.is_empty() {
+                bail!(
+                    "client config: profile `{}` has no source (at least one of `source`/`sources` is required)",
+                    r.name
+                );
+            }
+            if has_source {
+                r.source.validate(&format!("profile `{}`", r.name))?;
+            }
             if let Some(t) = &r.token {
                 validate_token_source(t).with_context(|| format!("profile `{}` token", r.name))?;
             }
@@ -586,6 +715,7 @@ pub fn load_or_default_client_config() -> Result<(PathBuf, ClientConfig)> {
                     schema: CONFIG_SCHEMA,
                     default: None,
                     repos: Vec::new(),
+                    share: None,
                 },
             ))
         }
@@ -921,9 +1051,11 @@ source = { path = "/a" }
         let cfg = ClientConfig {
             schema: CONFIG_SCHEMA,
             default: Some("local".into()),
+            share: Some(layout::ShareMode::On),
             repos: vec![
                 RepoProfile {
                     name: "local".into(),
+                    sources: Vec::new(),
                     source: RepoSourceTable {
                         path: Some(PathBuf::from("/srv/repo")),
                         ..Default::default()
@@ -935,6 +1067,7 @@ source = { path = "/a" }
                 },
                 RepoProfile {
                     name: "corp".into(),
+                    sources: Vec::new(),
                     source: RepoSourceTable {
                         url: Some("http://host:8080".into()),
                         ..Default::default()
