@@ -211,7 +211,7 @@ fn publish_with_ipns_updates_server_config() {
     // Лог ipfs содержит name publish.
     let log = mock.read_log();
     assert!(
-        log.contains("name publish --key appspec-test /ipfs/bafkreitestidx"),
+        log.contains("name publish --key appspec-test --lifetime 8760h /ipfs/bafkreitestidx"),
         "unexpected ipfs calls:\n{log}"
     );
     assert!(

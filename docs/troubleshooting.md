@@ -714,6 +714,38 @@ blob не был добавлен/запинен.
 
 `ipfs key import` принимает только файлы, созданные `ipfs key export`.
 
+## IPNS-имя не резолвится на публичных gateway: `could not resolve name`
+
+**Симптом.** `appspec site build --source ipns://k51...` или `repo ls --repo
+ipns://k51...` падает на всех gateway с HTTP 500
+`failed to resolve /ipns/k51...: could not resolve name`.
+
+**Причина.** IPNS-записи нет в публичной DHT:
+- она опубликована embedded-backend'ом (`[ipfs] backend = "embedded"`) —
+  такая запись хранится только локально в `<store>/ipns.json` и не видна
+  внешним gateway;
+- запись истекла (старые версии appspec вызывали `ipfs name publish` без
+  `--lifetime`, а kubo по умолчанию даёт короткий срок жизни);
+- kubo-publisher не запущен/не имел сети в момент `name publish`.
+
+**Решение.**
+1. Публиковать на стороне админа репозитория с external kubo:
+   ```toml
+   [ipfs]
+   backend  = "external"
+   ipns_key = "appspec-corp"
+   ipns_lifetime = "8760h"   # default в 0.6.46+
+   ```
+   ```sh
+   appspec repo publish --ipns --pin-all --config repo-server.toml
+   appspec repo resolve --trace <k51...>   # проверить резолв
+   ```
+2. Проверить gateway вручную:
+   `curl -fsS https://ipfs.io/ipns/<k51...>/index.json`.
+3. Если используется embedded backend — это offline/локальный режим;
+   переключитесь на external kubo для публикации в публичную сеть.
+   `repo publish --ipns` теперь печатает явный warning про local-only.
+
 ## `ipfs name resolve` зависает / timeout
 
 **Симптом.** `repo pull --from ipns://...` висит минуты.

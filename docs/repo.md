@@ -423,6 +423,11 @@ ipns_name = "k51qzi5uqu5d..."       # кеш, обновляется при publ
 - `ipns_name` — производное от pubkey ключа. Кешируется в config для
   отображения; источник истины — DHT (external) или локальные подписанные
   записи `<store>/ipns.json` (embedded).
+- `ipns_lifetime` — срок жизни IPNS-записи в kubo (`ipfs name publish
+  --lifetime`), default `8760h` (1 год; env `APPSPEC_IPNS_LIFETIME`), чтобы
+  запись не истекала через сутки без republish. Для публичных gateway
+  нужен `backend = "external"` (kubo): embedded-запись локальная и DHT её
+  не видит.
 
 IPNS-ключ и signing-ключ по умолчанию **независимы**:
 

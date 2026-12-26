@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2026-12-20**, appspec **0.6.46**.
+Актуально на **2026-12-26**, appspec **0.6.47**.
 
 Приоритеты:
 
@@ -61,6 +61,8 @@
   выбранного источника, `verify` по каждому источнику; directory CID для
   `repo show`/read (`meta.json`, `spec.appspec`, blob из дерева, IPNS на
   directory CID, fallback на синтез).
+- 0.6.47: новые встроенные шаблоны `full-xz` и `appimage-light`; обновлён
+  `appimage` (не подмешивать `/bundle/lib` в `LD_LIBRARY_PATH`).
 
 ## Осталось из прежнего плана
 

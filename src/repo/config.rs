@@ -135,6 +135,15 @@ impl ServerConfig {
                 );
             }
         }
+        if let Some(lifetime) = &self.ipfs.ipns_lifetime {
+            if lifetime.trim().is_empty() || lifetime.chars().any(|c| c.is_whitespace()) {
+                bail!(
+                    "server config: [ipfs].ipns_lifetime must be a non-empty duration \
+                     without whitespace (e.g. `8760h`), got `{}`",
+                    lifetime
+                );
+            }
+        }
         if let Some(backend) = &self.ipfs.backend {
             match backend.trim() {
                 "external" | "embedded" => {}

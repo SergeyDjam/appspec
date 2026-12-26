@@ -12,8 +12,9 @@ OCI export.
 
 - **One spec — every artifact.** Dockerfile, run script, SIF, .desktop,
   launcher — all generated from `*.appspec`.
-- **Eleven build templates:** deb, tar, apt, generic, rpm, alpine,
-  alpine-slim, electron, full, static, scratch.
+- **Built-in build templates:** deb, tar, apt, generic, rpm, alpine,
+  alpine-slim, electron, full, full-xz, deb-ldd, rpm-ldd, qt-static,
+  appimage, appimage-light, static, scratch.
 - **Three build engines:** buildah (rootless, OCI-native), podman, docker.
 - **Composable bundles:** base SIF + components (chroot/instance/both) +
   extensions from file / URL / IPFS / Open VSX / **local repository**.
@@ -335,6 +336,9 @@ Full reference — in [`docs/spec.md`](docs/spec.md) (Russian).
 | alpine-slim | Alpine | 8-50 MB | apk + magicpak (dynamic ELF) |
 | electron | Debian | 150-350 MB | Electron/Chromium GUI (minimal runtime) |
 | full | Debian | 400-800 MB | fallback for non-standard GUI |
+| full-xz | Debian | 400-800 MB | full rootfs with `tar -xf` (gzip/xz/bzip2) |
+| appimage | Debian | depends | AppImage + ldd (Qt/libpython) |
+| appimage-light | Debian | smaller | compact AppImage browsers (ladybird/librewolf) |
 | static | Alpine | 30 MB | static binary + busybox |
 | scratch | Alpine | 30 MB | static binary, CLI-only |
 

@@ -2616,6 +2616,14 @@ pub fn publish_index(a: PublishIndexArgs) -> Result<i32> {
             }
         }
 
+        if backend.embedded_store().is_some() {
+            eprintln!(
+                "warning: embedded backend publishes IPNS only locally \
+                 (no DHT); public gateways cannot resolve `{}`. \
+                 Use [ipfs] backend = \"external\" (kubo) and republish to announce it on the network.",
+                ipns_name
+            );
+        }
         eprintln!("published: {} (index {})", ipns_name, cid);
     }
 

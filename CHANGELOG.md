@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.47] - 2026-12-26
+
+### Added
+
+- **New built-in build templates.**
+  - `template = "full-xz"` — `full` rootfs (scratch copy без magicpak) с
+    распаковкой tar через `tar -xf` (автоопределение gzip/xz/bzip2; для
+    `.tar.xz` нужен `xz-utils` в `build.tools`), подходит для крупных
+    архивов вроде браузерных сборок.
+  - `template = "appimage-light"` (алиас `appimage-slim`) — компактный
+    AppImage-шаблон: main `ldd` + адресный добор dlopen-зависимостей
+    браузеров (`libxul`, `libmozsandbox`, `libmozgtk`, `ladybird`,
+    `ladybird-gpu`) вместо полного прохода по всем `.so`, без Qt5/libpython/
+    openshot-специфичных добавок. Уменьшает размер SIF для AppImage-браузеров
+    (ladybird, librewolf и т.п.).
+
+### Changed
+
+- **`appimage` template:** при сборе зависимостей `LD_LIBRARY_PATH` больше не
+  включает `/bundle/lib` — встроенный libc из sharun/AppImage ломал системные
+  утилиты (`awk`, `du`) с `GLIBC_PRIVATE`; RPATH целевого ELF сам находит
+  bundled-библиотеки.
+
 ## [0.6.46] - 2026-12-20
 
 ### Added
@@ -55,6 +78,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mycelium://...` binds overlay IPv6. Bracketed IPv6 hosts are supported in
   repo/site HTTP clients. `onion://` and `i2p://` return explicit proxy-
   required errors (proxy support remains future work).
+- **IPNS publication lifetime and embedded warning.** `repo publish --ipns`
+  now calls `ipfs name publish --lifetime` with a default `8760h` (1 year,
+  configurable via `[ipfs].ipns_lifetime` or `APPSPEC_IPNS_LIFETIME`), so
+  gateway resolution doesn't expire after the short kubo default when the
+  publisher is offline. Publishing with the embedded backend now emits an
+  explicit warning that its IPNS record is local-only (no DHT) and cannot be
+  resolved by public gateways.
 - **Client-side seeding of content fetched from IPFS via local kubo.**
   New client setting `share = "on"|true|"off"|false|"ask"` (default `off`)
   in `repos.toml`, env `APPSPEC_IPFS_SHARE=on|off|true|false|ask` and CLI

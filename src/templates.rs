@@ -33,6 +33,7 @@ const TPL_DF_RPM: &str = include_str!("../templates/Dockerfile.rpm.j2");
 const TPL_DF_ALPINE: &str = include_str!("../templates/Dockerfile.alpine.j2");
 const TPL_DF_ALPINE_SLIM: &str = include_str!("../templates/Dockerfile.alpine-slim.j2");
 const TPL_DF_FULL: &str = include_str!("../templates/Dockerfile.full.j2");
+const TPL_DF_FULL_XZ: &str = include_str!("../templates/Dockerfile.full-xz.j2");
 const TPL_DF_STATIC: &str = include_str!("../templates/Dockerfile.static.j2");
 const TPL_DF_SCRATCH: &str = include_str!("../templates/Dockerfile.scratch.j2");
 
@@ -43,6 +44,7 @@ const TPL_DESKTOP: &str = include_str!("../templates/app.desktop.j2");
 const TPL_DF_DEB_LDD: &str = include_str!("../templates/Dockerfile.deb-ldd.j2");
 const TPL_DF_QT_STATIC: &str = include_str!("../templates/Dockerfile.qt-static.j2");
 const TPL_DF_APPIMAGE: &str = include_str!("../templates/Dockerfile.appimage.j2");
+const TPL_DF_APPIMAGE_LIGHT: &str = include_str!("../templates/Dockerfile.appimage-light.j2");
 const TPL_DF_RPM_LDD: &str = include_str!("../templates/Dockerfile.rpm-ldd.j2");
 const TPL_DF_ELECTRON: &str = include_str!("../templates/Dockerfile.electron.j2");
 
@@ -56,11 +58,13 @@ fn builtin_dockerfile(name: &str) -> Option<&'static str> {
         "alpine" => TPL_DF_ALPINE,
         "alpine-slim" => TPL_DF_ALPINE_SLIM,
         "full" => TPL_DF_FULL,
+        "full-xz" => TPL_DF_FULL_XZ,
         "static" => TPL_DF_STATIC,
         "scratch" => TPL_DF_SCRATCH,
         "deb-ldd" | "ldd" => TPL_DF_DEB_LDD,
         "qt-static" | "qt" => TPL_DF_QT_STATIC,
         "appimage" => TPL_DF_APPIMAGE,
+        "appimage-light" | "appimage-slim" => TPL_DF_APPIMAGE_LIGHT,
         "rpm-ldd" => TPL_DF_RPM_LDD,
         "electron" | "electron-deb" => TPL_DF_ELECTRON,
         _ => return None,
@@ -1084,6 +1088,59 @@ sif_file = "demo.sif"
             !out.contains("user variables from [runtime.vars]"),
             "no [runtime.vars] block expected when [runtime.vars] is absent:\n{out}"
         );
+    }
+
+    #[test]
+    fn new_builtin_templates_render() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let cases = [
+            (
+                "full-xz",
+                "type = \"tar\"\nurl = \"https://example.invalid/a.tar.xz\"",
+                "binary = \"/opt/a/a\"",
+                "tar -xf",
+            ),
+            (
+                "appimage-light",
+                "type = \"appimage\"\nurl = \"https://example.invalid/a.AppImage\"",
+                "binary = \"shared/bin/ladybird\"",
+                "Адресный проход",
+            ),
+        ];
+        for (tpl, source, collect, expected) in cases {
+            let spec_path = tmp.path().join(format!("{tpl}.appspec"));
+            std::fs::write(
+                &spec_path,
+                format!(
+                    r#"
+[package]
+name    = "demo-{tpl}"
+version = "0.0.1"
+
+[build]
+base     = "debian:bookworm"
+template = "{tpl}"
+
+[build.source]
+{source}
+
+[build.collect]
+{collect}
+
+[build.scratch]
+cmd = ["/opt/demo"]
+
+[runtime]
+sif_file = "demo.sif"
+"#
+                ),
+            )
+            .unwrap();
+            let spec = crate::load_spec(&spec_path).expect("load_spec");
+            let out = render_dockerfile(&spec, tmp.path(), &spec_path).expect("render");
+            assert!(out.contains("FROM scratch"), "{tpl}:\n{out}");
+            assert!(out.contains(expected), "{tpl} missing `{expected}`:\n{out}");
+        }
     }
 
     #[test]
