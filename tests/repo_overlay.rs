@@ -114,14 +114,28 @@ fn start_overlay_server() -> Option<OverlayServer> {
         while !flag.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
-                    let mut buf = [0u8; 8192];
-                    let Ok(n) = stream.read(&mut buf) else {
-                        continue;
-                    };
-                    if n == 0 {
+                    // Read until end of headers; a single read() may return a
+                    // partial request line under load / on IPv6.
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    loop {
+                        match stream.read(&mut tmp) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                buf.extend_from_slice(&tmp[..n]);
+                                if buf.windows(4).any(|w| w == b"\r\n\r\n")
+                                    || buf.len() >= 64 * 1024
+                                {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    if buf.is_empty() {
                         continue;
                     }
-                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let req = String::from_utf8_lossy(&buf);
                     let mut parts = req.lines().next().unwrap_or("").split_whitespace();
                     let method = parts.next().unwrap_or("");
                     let target = parts.next().unwrap_or("");

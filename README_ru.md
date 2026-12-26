@@ -12,8 +12,9 @@
 
 - **Один спек — все артефакты.** Dockerfile, run-скрипт, SIF, .desktop,
   launcher — генерируются из `*.appspec`.
-- **Одиннадцать шаблонов сборки:** deb, tar, apt, generic, rpm, alpine,
-  alpine-slim, electron, full, static, scratch.
+- **Встроенные шаблоны сборки:** deb, tar, apt, generic, rpm, alpine,
+  alpine-slim, electron, full, full-xz, deb-ldd, rpm-ldd, qt-static,
+  appimage, appimage-light, static, scratch.
 - **Три движка сборки:** buildah (rootless, OCI-native), podman, docker.
 - **Composable bundles:** base SIF + компоненты (chroot/instance/both) +
   расширения из файла / URL / IPFS / Open VSX / **локального репозитория**.
@@ -333,6 +334,9 @@ Dockerfile получает `FROM debian@sha256:…`, что фиксирует 
 | alpine-slim | Alpine | 8-50 МБ | apk + magicpak (dynamic ELF) |
 | electron | Debian | 150-350 МБ | Electron/Chromium GUI (минимальный runtime) |
 | full | Debian | 400-800 МБ | fallback для нестандартных GUI |
+| full-xz | Debian | 400-800 МБ | full rootfs с `tar -xf` (gzip/xz/bzip2) |
+| appimage | Debian | зависит | AppImage + ldd (Qt/libpython) |
+| appimage-light | Debian | меньше | компактные AppImage-браузеры (ladybird/librewolf) |
 | static | Alpine | 30 МБ | статический бинарник + busybox |
 | scratch | Alpine | 30 МБ | статический бинарник, CLI-only |
 
