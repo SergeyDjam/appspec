@@ -399,6 +399,7 @@ $ appspec repo serve --listen 127.0.0.1:8844
 | `pin` | bool | `false` | `repo add` → `ipfs pin add` |
 | `ipns_key` | string | — | имя ключа в `ipfs key list` / ключ embedded |
 | `ipns_name` | string | — | кеш `ipfs name publish` |
+| `ipns_lifetime` | duration | `8760h` | `--lifetime` для `ipfs name publish` (env `APPSPEC_IPNS_LIFETIME`) |
 
 `ipns_key` обязателен для `repo publish --ipns`. Для external создать ключ:
 

@@ -47,8 +47,32 @@ pub trait IpfsBackend {
     fn gc(&self, dry_run: bool) -> Result<GcStats>;
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ExternalBackend;
+pub const DEFAULT_IPNS_LIFETIME: &str = "8760h";
+
+#[derive(Clone, Debug)]
+pub struct ExternalBackend {
+    pub ipns_lifetime: String,
+}
+
+impl Default for ExternalBackend {
+    fn default() -> Self {
+        Self {
+            ipns_lifetime: DEFAULT_IPNS_LIFETIME.to_string(),
+        }
+    }
+}
+
+impl ExternalBackend {
+    pub fn new(ipns_lifetime: Option<&str>) -> Self {
+        Self {
+            ipns_lifetime: ipns_lifetime
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(DEFAULT_IPNS_LIFETIME)
+                .to_string(),
+        }
+    }
+}
 
 impl IpfsBackend for ExternalBackend {
     fn label(&self) -> &'static str {
@@ -79,7 +103,7 @@ impl IpfsBackend for ExternalBackend {
         list_pinned()
     }
     fn name_publish(&self, key: &str, cid: &str) -> Result<String> {
-        name_publish(key, cid)
+        name_publish_with_lifetime(key, cid, &self.ipns_lifetime)
     }
     fn name_resolve(&self, name: &str, timeout_secs: u64) -> Result<String> {
         name_resolve_cli(name, timeout_secs)
@@ -280,7 +304,10 @@ pub fn backend_from_env() -> Backend {
                 Backend::Embedded(store)
             }
         }
-        _ => Backend::External(ExternalBackend),
+        _ => {
+            let lifetime = std::env::var("APPSPEC_IPNS_LIFETIME").ok();
+            Backend::External(ExternalBackend::new(lifetime.as_deref()))
+        }
     }
 }
 
@@ -293,7 +320,11 @@ pub fn backend_from_config(cfg: &super::layout::Ipfs) -> Result<Backend> {
         .or_else(|| env_kind.as_deref().map(str::trim))
         .unwrap_or("external");
     match kind {
-        "" | "external" => Ok(Backend::External(ExternalBackend)),
+        "" | "external" => {
+            let env_lifetime = std::env::var("APPSPEC_IPNS_LIFETIME").ok();
+            let lifetime = cfg.ipns_lifetime.as_deref().or(env_lifetime.as_deref());
+            Ok(Backend::External(ExternalBackend::new(lifetime)))
+        }
         "embedded" => {
             let store = cfg.store.clone().unwrap_or_else(default_embedded_store);
             let env_network = std::env::var("APPSPEC_IPFS_NETWORK").ok();
@@ -635,7 +666,12 @@ pub fn validate_cid(cid: &str) -> Result<()> {
 /// `12D3Koo…` для RSA-ключей).
 ///
 /// Парсит stdout `Published to <name>: /ipfs/<cid>`.
+#[allow(dead_code)]
 pub fn name_publish(key: &str, cid: &str) -> Result<String> {
+    name_publish_with_lifetime(key, cid, DEFAULT_IPNS_LIFETIME)
+}
+
+pub fn name_publish_with_lifetime(key: &str, cid: &str, lifetime: &str) -> Result<String> {
     let bin = ipfs_bin();
     if !which_ipfs() {
         bail!(
@@ -646,7 +682,15 @@ pub fn name_publish(key: &str, cid: &str) -> Result<String> {
     }
     let path = format!("/ipfs/{}", cid);
     let out = Command::new(&bin)
-        .args(["name", "publish", "--key", key, &path])
+        .args([
+            "name",
+            "publish",
+            "--key",
+            key,
+            "--lifetime",
+            lifetime,
+            &path,
+        ])
         .output()
         .with_context(|| format!("spawning {} name publish", bin))?;
     if !out.status.success() {

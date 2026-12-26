@@ -40,9 +40,12 @@
 | alpine | Alpine + apk --root | Языковые тулчейны (Go/Rust/Python) |
 | alpine-slim | Alpine + magicpak | CLI-утилиты, минимум |
 | full | Debian, без magicpak | Полный rootfs (совместимость) |
+| full-xz | Debian, без magicpak | Full rootfs с `tar -xf` (gzip/xz/bzip2) |
 | deb-ldd | Debian + ldd | Qt/GTK GUI с ldd-сборкой |
 | rpm-ldd | RPM + ldd | ROSA/ALT/Fedora GUI |
-| appimage | AppImage + ldd | AppImage-приложения |
+| qt-static | Linux + Qt static | Статическая Qt-сборка |
+| appimage | AppImage + ldd | AppImage-приложения (Qt/libpython/полный ldd) |
+| appimage-light | AppImage + targeted ldd | Компактные AppImage-браузеры (ladybird/librewolf) |
 | electron | Debian + slim runtime | Electron/Chromium GUI без full rootfs |
 | static | Alpine, без magicpak | Статический бинарник и busybox и startscript |
 | scratch | Alpine, без magicpak | Статический бинарник без всего |
@@ -59,7 +62,9 @@ static если нужен apptainer shell для отладки или instance
 подберёт нужные .so.
 
 GUI с dlopen-плагинами (strawberry) — шаблон deb. magicpak --dynamic под
-Xvfb.
+Xvfb. Крупные `.tar.xz` (Zen Browser, Tor Browser) — `full-xz`; тяжёлые
+AppImage-браузеры (Ladybird, LibreWolf) — `appimage-light`, который не делает
+полный второй ldd-проход по всем `.so`.
 
 Electron/Chromium GUI (opencode-desktop, VSCodium) — шаблон electron.
 Он ставит фиксированный runtime-набор (GTK, NSS, GBM, ALSA, XCB,

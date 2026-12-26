@@ -133,6 +133,11 @@ pub struct Ipfs {
     /// Источник истины — DHT; это поле только для отображения / отладки.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ipns_name: Option<String>,
+    /// Время жизни IPNS-записи для kubo `ipfs name publish --lifetime`
+    /// (Go duration, например `8760h`). По умолчанию `8760h` (1 год),
+    /// чтобы запись не истекала через сутки без republish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipns_lifetime: Option<String>,
     /// IPFS backend: `external` (kubo CLI, по умолчанию) или `embedded`
     /// (встроенный offline blockstore).
     #[serde(default, skip_serializing_if = "Option::is_none")]

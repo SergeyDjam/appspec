@@ -113,7 +113,9 @@ RUN set -eu ; \
     fi ; \
     echo "=== target: $TARGET ===" ; \
     /usr/local/bin/bundle-copy.sh "$TARGET" ; \
-    export LD_LIBRARY_PATH="/bundle/usr/bin:/bundle/usr/bin/lib:/bundle/usr/lib:/bundle/usr/lib/x86_64-linux-gnu:/bundle/lib:/bundle/lib/x86_64-linux-gnu" ; \
+    # /bundle/lib не добавляем: sharun/AppImage несёт там свой libc, который
+    # ломает системные утилиты сборки (GLIBC_PRIVATE). RPATH ELF сам находит bundled libs.
+    export LD_LIBRARY_PATH="" ; \
     ldd "$TARGET" 2>/dev/null \
         | awk '/=> \// {print $3} /^\// {print $1}' \
         | while IFS= read -r lib ; do \

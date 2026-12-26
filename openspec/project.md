@@ -2,7 +2,7 @@
 
 ## What this project is
 
-`appspec` is a Rust CLI (v0.6.46, edition 2021, MSRV 1.74) that reads a
+`appspec` is a Rust CLI (v0.6.47, edition 2021, MSRV 1.74) that reads a
 declarative `*.appspec` TOML file and:
 
 1. expands RPM-style macros (`%{name}`, `%{?name}`, `%{name:default}`, `%%`);
