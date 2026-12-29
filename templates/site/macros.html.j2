@@ -13,10 +13,11 @@
     <span class="badge"><span data-field="versions">{{ p.versions_count }}</span> {{ strings['card.versions'] }}</span>
     <span class="badge"><span data-field="releases">{{ p.releases_count }}</span> {{ strings['card.releases'] }}</span>
   </div>
-  {% if p.source_href or p.start_href %}
+  {% if p.source_href or p.start_href or p.install_href %}
   <div class="card-actions">
     {% if p.source_href %}<a class="btn-small" data-field="source" href="{{ p.source_href }}" rel="noopener">{{ strings['action.source_link'] }}</a>{% else %}<a class="btn-small" data-field="source" rel="noopener" hidden>{{ strings['action.source_link'] }}</a>{% endif %}
     {% if p.start_href %}<a class="btn-small primary" data-field="start" href="{{ p.start_href }}">{{ strings['action.start'] }}</a>{% else %}<a class="btn-small primary" data-field="start" hidden>{{ strings['action.start'] }}</a>{% endif %}
+    {% if p.install_href %}<a class="btn-small" data-field="install" href="{{ p.install_href }}">{{ strings['action.install'] }}</a>{% else %}<a class="btn-small" data-field="install" hidden>{{ strings['action.install'] }}</a>{% endif %}
   </div>
   {% endif %}
 </article>

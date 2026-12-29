@@ -25,6 +25,7 @@ enum SourceSpec {
     Local(PathBuf),
     Http(String),
     Ipns { name: String, gateway: String },
+    Ipfs { cid: String, gateway: String },
 }
 
 pub fn run(args: &InitArgs) -> Result<i32> {
@@ -94,6 +95,7 @@ pub fn run(args: &InitArgs) -> Result<i32> {
         SourceSpec::Local(p) => p.display().to_string(),
         SourceSpec::Http(u) => u.clone(),
         SourceSpec::Ipns { name, .. } => format!("ipns://{name}"),
+        SourceSpec::Ipfs { cid, .. } => format!("ipfs://{cid}"),
     };
 
     if args.json {
@@ -119,21 +121,33 @@ fn parse_source(args: &InitArgs) -> std::result::Result<SourceSpec, String> {
     if src.is_empty() {
         return Err("--source is empty".into());
     }
+    let gateway = args
+        .ipns_gateway
+        .clone()
+        .unwrap_or_else(|| DEFAULT_IPNS_GATEWAY.to_string());
+    let list = super::config::parse_gateways(&gateway);
+    if let Err(e) = super::config::validate_gateways(&list, "ipns_gateway") {
+        return Err(e.to_string());
+    }
+
     if let Some(name) = src.strip_prefix("ipns://") {
         let name = name.trim_end_matches('/');
         if name.is_empty() {
             return Err("ipns:// source has no name".into());
         }
-        let gateway = args
-            .ipns_gateway
-            .clone()
-            .unwrap_or_else(|| DEFAULT_IPNS_GATEWAY.to_string());
-        if !gateway.starts_with("http://") && !gateway.starts_with("https://") {
-            return Err(format!("invalid IPNS gateway: {gateway}"));
-        }
         return Ok(SourceSpec::Ipns {
             name: name.to_string(),
-            gateway,
+            gateway: list.join(","),
+        });
+    }
+    if let Some(cid) = src.strip_prefix("ipfs://") {
+        let cid = cid.trim_end_matches('/');
+        if cid.is_empty() {
+            return Err("ipfs:// source has no CID".into());
+        }
+        return Ok(SourceSpec::Ipfs {
+            cid: cid.to_string(),
+            gateway: list.join(","),
         });
     }
     if src.starts_with("http://") || src.starts_with("https://") {
@@ -141,7 +155,7 @@ fn parse_source(args: &InitArgs) -> std::result::Result<SourceSpec, String> {
     }
     if src.contains("://") {
         return Err(format!(
-            "unsupported source scheme: {src} (expected a path, http(s):// or ipns://)"
+            "unsupported source scheme: {src} (expected a path, http(s)://, ipns:// or ipfs://)"
         ));
     }
     let path = PathBuf::from(src);
@@ -181,6 +195,11 @@ fn render_site_toml(source: &SourceSpec, refresh: &str, languages: &[String]) ->
         SourceSpec::Ipns { name, gateway } => {
             src.insert("kind".into(), Value::String("ipns".into()));
             src.insert("ipns".into(), Value::String(name.clone()));
+            src.insert("ipns_gateway".into(), Value::String(gateway.clone()));
+        }
+        SourceSpec::Ipfs { cid, gateway } => {
+            src.insert("kind".into(), Value::String("ipfs".into()));
+            src.insert("ipfs".into(), Value::String(cid.clone()));
             src.insert("ipns_gateway".into(), Value::String(gateway.clone()));
         }
     }

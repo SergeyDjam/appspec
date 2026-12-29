@@ -75,7 +75,7 @@ pub fn render(cfg: &Config, model: &CatalogModel, source: &Source, out: &Path) -
             &cfg.title,
             &cfg.description,
         )?;
-        let cards = build_cards(model, &icons, &root_prefix, &link_prefix);
+        let cards = build_cards(cfg, model, &icons, &root_prefix, &link_prefix);
         let mut sorted: Vec<&SitePackage> = model.packages.iter().collect();
         nav::sort_packages(&mut sorted);
         let page_slices = nav::paginate(&sorted, cfg.page_size);
@@ -464,7 +464,7 @@ fn render_list_page(
         &format!("{heading} — {}", cfg.title),
         heading,
     )?;
-    let all_cards = build_cards(model, icons, &root_prefix, &link_prefix);
+    let all_cards = build_cards(cfg, model, icons, &root_prefix, &link_prefix);
     let list_cards: Vec<Value> = list
         .iter()
         .filter_map(|pkg| all_cards.get(&pkg.name).cloned())
@@ -639,6 +639,10 @@ fn base_ctx(
     );
     ctx.insert("runtime_index_root", Value::from(model.index_root));
     ctx.insert(
+        "runtime_repo",
+        Value::from(scheme_repo_source(cfg).unwrap_or_default()),
+    );
+    ctx.insert(
         "runtime_sw_href",
         Value::from(if cfg.runtime_enabled && cfg.service_worker {
             format!("{root_prefix}{}", assets::SW_HREF)
@@ -801,10 +805,23 @@ fn package_context(
         .as_deref()
         .filter(|c| !c.is_empty())
         .map(|cid| format!("https://ipfs.io/ipfs/{cid}"));
+    let start_href = view
+        .ipfs_cid
+        .as_deref()
+        .filter(|c| is_cid(c))
+        .map(|c| format!("appspec://{c}"))
+        .unwrap_or_default();
+    let install_href = view
+        .ipfs_cid
+        .as_deref()
+        .filter(|c| is_cid(c))
+        .map(|c| install_uri(c, cfg, &pkg.name, &view.key))
+        .unwrap_or_default();
     let homepage = view.url.clone().or_else(|| pkg.url.clone());
 
     let package = json!({
         "name": pkg.name,
+        "key": view.key,
         "display_name": pkg.display_name.clone().unwrap_or_else(|| pkg.name.clone()),
         "summary": summary.clone(),
         "version": view.version,
@@ -825,6 +842,8 @@ fn package_context(
         "conflicts": view.conflicts,
         "ipfs_url": ipfs_url,
         "ipfs_cid": view.ipfs_cid,
+        "start_href": start_href,
+        "install_href": install_href,
         "homepage": homepage,
         "source": pkg.source_url,
         "documentation": pkg.documentation_url,
@@ -839,6 +858,18 @@ fn package_context(
     let mut older_versions = Vec::new();
     // Newest first: the three latest releases stay visible, the rest collapse.
     for (index, v) in pkg.versions.iter().rev().enumerate() {
+        let start_href = v
+            .ipfs_cid
+            .as_deref()
+            .filter(|c| is_cid(c))
+            .map(|c| format!("appspec://{c}"))
+            .unwrap_or_default();
+        let install_href = v
+            .ipfs_cid
+            .as_deref()
+            .filter(|c| is_cid(c))
+            .map(|c| install_uri(c, cfg, &pkg.name, &v.key))
+            .unwrap_or_default();
         let view = json!({
             "version": v.version,
             "release": v.release,
@@ -847,6 +878,9 @@ fn package_context(
             "built_at": v.built_at,
             "size": assets::format_size(v.sif_size),
             "is_latest": v.key == pkg.latest,
+            "ipfs_cid": v.ipfs_cid,
+            "start_href": start_href,
+            "install_href": install_href,
             "href": format!("{link_prefix}p/{}/v/{}/", pkg.name, v.key),
         });
         if index < 3 {
@@ -902,6 +936,7 @@ fn package_context(
     ctx.insert("json_ld", Value::from_serialize(&json_ld));
 }
 fn build_cards(
+    cfg: &Config,
     model: &CatalogModel,
     icons: &BTreeMap<String, String>,
     root_prefix: &str,
@@ -923,6 +958,12 @@ fn build_cards(
             .as_deref()
             .filter(|c| is_cid(c))
             .map(|c| format!("appspec://{c}"))
+            .unwrap_or_default();
+        let install_href = view
+            .ipfs_cid
+            .as_deref()
+            .filter(|c| is_cid(c))
+            .map(|c| install_uri(c, cfg, &pkg.name, &view.key))
             .unwrap_or_default();
         let source_href = pkg
             .source_url
@@ -947,11 +988,54 @@ fn build_cards(
             "versions_count": versions_count,
             "releases_count": pkg.versions.len(),
             "start_href": cid,
+            "install_href": install_href,
             "source_href": source_href,
         });
         out.insert(pkg.name.clone(), Value::from_serialize(&card));
     }
     out
+}
+
+/// Network repository source that a stock client can use for
+/// `appspec://<cid>?=install&repo=...`. Local filesystem sources are
+/// intentionally not embedded into public HTML.
+fn scheme_repo_source(cfg: &Config) -> Option<String> {
+    match cfg.source.kind.as_str() {
+        "ipns" => cfg.source.ipns.as_deref().map(|n| format!("ipns://{n}")),
+        "ipfs" => cfg.source.ipfs.as_deref().map(|c| format!("ipfs://{c}")),
+        "http" => cfg
+            .source
+            .url
+            .as_deref()
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .map(str::to_string),
+        _ => None,
+    }
+}
+
+fn uri_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn install_uri(cid: &str, cfg: &Config, package: &str, version_key: &str) -> String {
+    let mut uri = format!("appspec://{cid}?=install");
+    if let Some(repo) = scheme_repo_source(cfg) {
+        uri.push_str("&repo=");
+        uri.push_str(&uri_encode(&repo));
+        uri.push_str("&name=");
+        uri.push_str(&uri_encode(package));
+        uri.push_str("&version=");
+        uri.push_str(&uri_encode(version_key));
+    }
+    uri
 }
 
 fn is_cid(value: &str) -> bool {

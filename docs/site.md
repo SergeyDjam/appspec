@@ -28,14 +28,43 @@ site/
 | `/path/to/repo` | `kind = "local"`, `root` | читает `data/catalog.json` |
 | `http://host:port` | `kind = "http"`, `url` | читает `<url>/index.json` |
 | `ipns://k51…` | `kind = "ipns"`, `ipns`, `ipns_gateway` | читает `<gateway>/ipns/<name>/index.json` |
+| `ipfs://bafy…` | `kind = "ipfs"`, `ipfs`, `ipns_gateway` | читает `<gateway>/ipfs/<cid>/index.json` |
 
-IPNS-браузеры не разрешают нативно: используется HTTP-gateway
+IPNS/IPFS-браузеры не разрешают нативно: используется HTTP-gateway
 (`https://ipfs.io` по умолчанию, можно локальный узел). DNSLink работает тем же
 путём.
 
-IPNS-значение может указывать как на каталог репозитория, так и напрямую на
+**Список gateway'ей упорядочен: первый имеет приоритет.** Локальный gateway —
+это просто первый элемент списка:
+
+```toml
+[source]
+kind = "ipns"
+ipns = "k51…"
+ipns_gateway = "http://127.0.0.1:8080,https://ipfs.io,https://dweb.link"
+```
+
+- CLI: `--ipns-gateway URL1,URL2` (алиас `--gateway`);
+  `[source].ipns_gateway` (алиасы `gateway`, `gateways`, `ipfs_gateway`);
+  env `APPSPEC_IPNS_GATEWAY`.
+- Порядок сохраняется как задан, дубликаты убираются; default —
+  `https://ipfs.io`.
+- Тот же порядок используется для сборки и браузерного рантайма.
+- Для сборки локальный gateway доступен всегда. В браузерном рантайме на
+  HTTPS-странице plain-HTTP gateway отбрасывается по mixed content; чтобы
+  он работал в браузере, нужен HTTPS gateway либо `[runtime] proxy`.
+
+IPNS/IPFS-значение может указывать как на каталог репозитория, так и напрямую на
 файл `index.json` (raw-CID). В обоих случаях движок и рантайм сначала
 запрашивают `<base>/index.json`, а при 404 — `<base>`.
+
+Fallback при сбоях: сборщик и рантайм перебирают gateway'и по порядку и
+переходят к следующему, если gateway недоступен, ответил `404`/`429`/`5xx`
+или вернул **неверный** ответ (не UTF-8/не JSON, невалидный `index.json`
+или подпись, битый `meta.json`/`catalog.toml`). Для необязательных файлов
+(`meta.json`, `spec.appspec`, `manifest.json`, иконки, каталог) 404
+считается «файла нет» только если его не отдал ни один gateway; иначе
+используется валидный ответ следующего gateway.
 
 Ограничение сборки: встроенный HTTP-клиент поддерживает `http://` и `https://`
 (rustls + webpki-roots). Публичные IPNS-gateway'и могут отдавать
@@ -71,8 +100,9 @@ appspec site check --config site/site.toml --out site/public
 
 Рантайм включён по умолчанию; `--no-runtime` даёт чистый SSG без `.js`.
 `--refresh 2h` переопределяет интервал.
-Если задан список IPNS-gateway'ей, браузерный рантайм перебирает их в том
-же порядке при каждом refresh.
+Если задан список IPFS/IPNS-gateway'ей, браузерный рантайм перебирает их в
+том же порядке при каждом refresh (первый в списке — приоритетный),
+пропуская ответы с ошибкой или невалидным JSON.
 
 ### RSS/Atom
 
@@ -106,6 +136,8 @@ appspec site check --config site/site.toml --out site/public
 - для ручной проверки/публикации у `workflow_dispatch` есть inputs
   `site_source`, `ipns_gateway` и `runtime_proxy`; они перекрывают
   `APPSPEC_SITE_SOURCE`/`APPSPEC_IPNS_GATEWAY`/`APPSPEC_IPNS_PROXY`.
+  Локальный gateway при необходимости ставится первым в значении
+  `ipns_gateway`.
 - `pages-refresh` запускается по расписанию (каждые 2 часа) и пересобирает
   статическую витрину из HTTP-gateway на сервере. Это работает без
   HTTPS-прокси и без mixed content; новые пакеты/страницы появляются в
@@ -144,9 +176,10 @@ out = "public"
 feeds = true
 
 [source]
-kind = "ipns"
-ipns = "k51…"
-ipns_gateway = "https://ipfs.io"
+kind = "ipns"                         # local | http | ipns | ipfs
+ipns = "k51…"                         # или ipfs = "bafy…"
+# упорядоченный список; локальный gateway первым = приоритетный
+ipns_gateway = "http://127.0.0.1:8080,https://ipfs.io,https://dweb.link"
 
 [runtime]
 enabled = true
@@ -160,7 +193,12 @@ cache = "localStorage"
 
 - Состав карточек = пакеты в `index.json`; `meta.json` только обогащает.
 - Карточка: latest-версия, число версий/релизов, arch, лицензия,
-  «Источник», «Старт» `appspec://<cid>`.
+  «Источник», «Старт» `appspec://<cid>` и «Установить»
+  `appspec://<cid>?=install`.
+- История версий: у каждой прошлой версии есть «Старт» и «Установить»;
+  три последних релиза видны сразу, остальные — в сворачиваемом блоке
+  «Прошлые версии» (для `ipfs://`/HTTP-источника ссылка «Установить»
+  дополнительно несёт `repo`, `name` и `version`).
 - `refresh` (60 минут): `ETag`/`If-None-Match`, сверка `index.updated`,
   пауза на скрытой вкладке, backoff при ошибках, кнопка «Обновить».
 - При недоступности источника: баннер + последняя успешная модель из
@@ -175,7 +213,8 @@ cache = "localStorage"
   `icon_filename`; блок «Все» на главной обновляет поля существующих карточек
   без перестановки. Страница пакета после refresh обновляет бейдж версии,
   summary, facts (`sha256`, `built`, `generator`, `requires`/`provides`),
-  ссылки «Старт»/IPFS и таблицу версий (со сворачиванием старых версий).
+  ссылки «Старт»/«Установить»/IPFS и таблицу версий (со сворачиванием
+  прошлых версий); на странице прошлой версии обновляются именно её поля.
 - CSP: `script-src 'self'`, `connect-src`/`img-src` ограничены origin
   источника; с `--no-runtime` (и без поиска) — `script-src 'none'`.
 - HTTP-gateway из `[source]`/`APPSPEC_IPNS_GATEWAY` сборка использует
@@ -241,6 +280,20 @@ same-origin оболочки (CSS/JS/HTML), JSON-файлы не кэширую�
 Кнопка «Старт» ведёт на `appspec://<cid>`; обработчик схемы скачивает SIF по
 IPFS CID, восстанавливает спек из SIF-лейблов и запускает пакет.
 
+Кнопка «Установить» ведёт на `appspec://<cid>?=install` (поддерживаются также
+`?action=install` и `?install`). Обработчик сначала скачивает и устанавливает
+пакет в пользовательский scope (`$XDG_DATA_HOME`, `$XDG_BIN_HOME`), затем
+запускает установленный launcher. Варианты:
+
+- сетевая ссылка со страницы `ipns://`/`ipfs://`/`http://`-сайта содержит
+  `&repo=<источник>&name=<пакет>&version=<версия>` — пакет тянется из
+  репозитория (`repo pull`: проверка подписи/хешей, `spec.appspec`, SIF,
+  иконка), устанавливается и запускается;
+- `appspec://<cid>?=install` без параметров репозитория скачивает SIF по CID,
+  восстанавливает спек, устанавливает и запускает пакет;
+- `appspec://<cid>` без действия (или `?action=start`) сохраняет прежнее
+  поведение «Старт»: скачать SIF и запустить без установки.
+
 ```sh
 # зарегистрировать обработчик для текущего пользователя
 appspec scheme install
@@ -251,6 +304,10 @@ appspec scheme uninstall
 
 # ручной запуск (в т.ч. из браузера)
 appspec run appspec://bafy...
+
+# установка + запуск
+appspec run 'appspec://bafy...?=install'
+appspec run 'appspec://bafy...?=install&repo=http%3A%2F%2F127.0.0.1%3A8080&name=foo&version=1.0-1'
 ```
 
 `scheme install` создаёт
@@ -259,5 +316,7 @@ appspec run appspec://bafy...
 `xdg-mime`, если они есть. Для системной установки — `--global`.
 
 `appspec run appspec://<cid>` использует `ipfs cat` для загрузки SIF и
-`apptainer inspect` для извлечения спека. Если обработчик не зарегистрирован,
-ссылка остаётся обычной — CID можно скопировать.
+`apptainer inspect` для извлечения спека. Для установки из репозитория
+допустимы только сетевые источники `http://`, `https://`, `ipns://`,
+`ipfs://`; локальные пути в URI не принимаются. Если обработчик не
+зарегистрирован, ссылка остаётся обычной — CID можно скопировать.

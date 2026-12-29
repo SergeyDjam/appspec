@@ -228,7 +228,11 @@ appspec site check --config ./site/site.toml --out ./site/public
 
 Storefront also generates RSS/Atom feeds (`--no-feeds` to disable).
 `appspec scheme install` registers the `appspec://CID` handler used by the
-site’s “Start” button.
+site’s “Start” and “Install” buttons. Start links to `appspec://CID` and runs
+the package directly; Install links to `appspec://CID?=install` (with
+repository/package/version context for network sources), pulls the artifacts
+from the repository, installs the package for the current user and launches
+it. Past versions in the version history have both actions too.
 
 GitHub Pages is deployed by the `pages-build`/`pages` jobs in `ci.yml`.
 Set the environment variable `APPSPEC_SITE_SOURCE` (path, `http(s)://` or
@@ -239,7 +243,10 @@ with an empty/fixture source it runs build+check but skips the upload/deploy,
 and it refuses to upload a catalog that still contains fixture data. The
 legacy `.github/workflows/pages.yml` is a disabled placeholder; remove any
 older copy on the remote.
-For `ipns://` also set `APPSPEC_IPNS_GATEWAY` to a comma-separated list of raw gateways. Browser-only
+For `ipns://`/`ipfs://` set `APPSPEC_IPNS_GATEWAY` (or `--ipns-gateway`) to
+an ordered comma-separated list of raw gateways; the first entry has
+priority, so put a local gateway first if needed. Invalid or unavailable
+responses fall back to the next gateway. Browser-only
 `*.ipns.inbrowser.link` cannot be used for builds (it returns 403 to HTTP
 clients).
 

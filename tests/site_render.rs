@@ -77,6 +77,16 @@ fn renders_both_locales_and_package_pages() {
     assert!(pkg.find("Links").unwrap() < pkg.find("Version history").unwrap());
     assert!(pkg.contains("assets/icons/foo.png"));
     assert!(pkg.contains("https://ipfs.io/ipfs/bafkrei-foo-110"));
+    assert!(pkg.contains("appspec://bafkrei-foo-110?=install"));
+    assert!(
+        pkg.contains("appspec://bafkrei-foo-19"),
+        "previous versions in the history must have a Start action"
+    );
+    assert!(
+        pkg.contains("appspec://bafkrei-foo-110?=install")
+            && pkg.contains("appspec://bafkrei-foo-19?=install"),
+        "every version row must have an Install action"
+    );
     assert!(
         pkg.contains("data/packages/foo.json"),
         "metadata button must point at the package JSON"
@@ -101,10 +111,13 @@ fn renders_both_locales_and_package_pages() {
     let version = read(&out.join("p/foo/v/1.9-1/index.html"));
     assert!(version.contains("This is an older version."));
     assert!(version.contains("1.9 (release 1, epoch 0)"));
+    assert!(version.contains("appspec://bafkrei-foo-19"));
+    assert!(version.contains("appspec://bafkrei-foo-19?=install"));
 
     let ru_pkg = read(&out.join("ru/p/foo/index.html"));
     assert!(!ru_pkg.contains("Это устаревшая версия."));
     assert!(ru_pkg.contains("Старт"));
+    assert!(ru_pkg.contains("Установить"));
     assert!(ru_pkg.contains("История версий"));
 }
 
@@ -166,7 +179,7 @@ fn version_history_shows_three_latest_and_collapses_older() {
     let p3 = visible.find("1.3-1").unwrap();
     assert!(p5 < p4 && p4 < p3, "newest first");
 
-    assert!(hidden.contains("Older versions (3)"));
+    assert!(hidden.contains("Previous versions (3)"));
     assert!(hidden.contains("1.2-1"));
     assert!(hidden.contains("1.1-1"));
     assert!(hidden.contains("1.0-1"));
