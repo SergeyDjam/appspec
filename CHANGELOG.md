@@ -42,6 +42,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Rate-limited gateway URLs now fall back and retry.** An HTTP source URL
+  of the form `https://<gw>/ipns/<name>` / `https://<gw>/ipfs/<cid>` (for
+  example `https://ipfs.filebase.io/ipns/…`) now appends the configured
+  ordered gateway list (default `https://ipfs.io`) as fallback sources and
+  runtime sources instead of being stuck with a single rate-limited host.
+  The site HTTP client retries 429/5xx/network failures with a short
+  `Retry-After` or exponential backoff (long `Retry-After` fails fast to the
+  next gateway). `APPSPEC_IPNS_GATEWAY` is now actually read by the
+  `appspec site` CLI (`--ipns-gateway`/`--gateway` still take precedence),
+  and deploy jobs pass `ipns_gateway` for HTTP gateway URLs too.
+- **Pages deploy no longer fails on false drift from remote sources.**
+  `pages-build`/`pages-refresh` run `site check` only for local/fixture
+  sources; remote sources are built once, avoiding doubled gateway traffic
+  and transient `429` drift between build and check.
 - **Gateway fallback on missing or invalid responses.** Site build tries the
   next gateway in list order when a gateway is unreachable, returns 404/5xx,
   or returns an invalid body: index responses are validated (UTF-8, JSON,
