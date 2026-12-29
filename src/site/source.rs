@@ -45,7 +45,10 @@ impl Source {
 
         if let Some(url) = &cfg.source.url {
             if url.starts_with("http://") || url.starts_with("https://") {
-                return Ok(Source::Http(vec![url.clone()]));
+                return Ok(Source::Http(super::config::http_source_bases(
+                    url,
+                    cfg.source.ipns_gateway.as_deref().unwrap_or(""),
+                )));
             }
             if url.starts_with("ipfs://") || url.starts_with("ipns://") {
                 bail!("gateway source requires [source].kind = \"ipfs\"/\"ipns\"");

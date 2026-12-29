@@ -450,7 +450,9 @@ jobs:
 
           IPNS_ARGS=""
           case "$SOURCE" in
-            ipns://*|ipfs://*) [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY" ;;
+            ipns://*|ipfs://*|http://*|https://*)
+              [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY"
+              ;;
           esac
           [ -z "$PROXY" ] || export APPSPEC_IPNS_PROXY="$PROXY"
 
@@ -472,15 +474,24 @@ jobs:
             --thesvg-cache "$HOME/.cache/appspec-site" \
             --base-url "$BASE" \
             --json
-          "$APPSPEC_BIN" site check \
-            --source "$SOURCE" \
-            $IPNS_ARGS \
-            --out _site \
-            --lang en,ru \
-            --search \
-            --thesvg \
-            --thesvg-cache "$HOME/.cache/appspec-site" \
-            --base-url "$BASE"
+          # A remote repository/gateway can rate-limit (429) or change
+          # between requests; re-fetching everything for `site check` doubles
+          # traffic and produces false drift. Check only local/fixture sources.
+          case "$SOURCE" in
+            http://*|https://*|ipns://*|ipfs://*)
+              echo "site check: skipped for remote source (single build is authoritative)"
+              ;;
+            *)
+              "$APPSPEC_BIN" site check \
+                --source "$SOURCE" \
+                --out _site \
+                --lang en,ru \
+                --search \
+                --thesvg \
+                --thesvg-cache "$HOME/.cache/appspec-site" \
+                --base-url "$BASE"
+              ;;
+          esac
 
       - name: Refuse to deploy fixture data
         if: steps.source.outputs.deploy == 'true'
@@ -608,7 +619,9 @@ jobs:
 
           IPNS_ARGS=""
           case "$SOURCE" in
-            ipns://*|ipfs://*) [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY" ;;
+            ipns://*|ipfs://*|http://*|https://*)
+              [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY"
+              ;;
           esac
           [ -z "$PROXY" ] || export APPSPEC_IPNS_PROXY="$PROXY"
 
@@ -630,15 +643,24 @@ jobs:
             --thesvg-cache "$HOME/.cache/appspec-site" \
             --base-url "$BASE" \
             --json
-          "$APPSPEC_BIN" site check \
-            --source "$SOURCE" \
-            $IPNS_ARGS \
-            --out _site \
-            --lang en,ru \
-            --search \
-            --thesvg \
-            --thesvg-cache "$HOME/.cache/appspec-site" \
-            --base-url "$BASE"
+          # A remote repository/gateway can rate-limit (429) or change
+          # between requests; re-fetching everything for `site check` doubles
+          # traffic and produces false drift. Check only local/fixture sources.
+          case "$SOURCE" in
+            http://*|https://*|ipns://*|ipfs://*)
+              echo "site check: skipped for remote source (single build is authoritative)"
+              ;;
+            *)
+              "$APPSPEC_BIN" site check \
+                --source "$SOURCE" \
+                --out _site \
+                --lang en,ru \
+                --search \
+                --thesvg \
+                --thesvg-cache "$HOME/.cache/appspec-site" \
+                --base-url "$BASE"
+              ;;
+          esac
 
       - name: Refuse to deploy fixture data
         if: steps.source.outputs.deploy == 'true'

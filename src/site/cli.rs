@@ -60,7 +60,12 @@ pub struct InitArgs {
 
     /// HTTP-gateway для IPNS/IPFS (упорядоченный список через запятую; первый
     /// имеет приоритет; alias: --gateway)
-    #[arg(long, alias = "gateway", value_name = "URL")]
+    #[arg(
+        long,
+        alias = "gateway",
+        env = "APPSPEC_IPNS_GATEWAY",
+        value_name = "URL"
+    )]
     pub ipns_gateway: Option<String>,
 
     /// Языки через запятую, первый — primary
@@ -96,7 +101,12 @@ pub struct BuildArgs {
 
     /// HTTP-gateway для IPNS/IPFS (упорядоченный список через запятую; первый
     /// имеет приоритет, локальный gateway просто ставится первым; alias: --gateway)
-    #[arg(long, alias = "gateway", value_name = "URL")]
+    #[arg(
+        long,
+        alias = "gateway",
+        env = "APPSPEC_IPNS_GATEWAY",
+        value_name = "URL"
+    )]
     pub ipns_gateway: Option<String>,
 
     /// HTTPS-прокси для HTTP-источников в браузере (шаблон с {url});

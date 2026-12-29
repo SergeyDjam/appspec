@@ -84,6 +84,45 @@ pub(crate) fn validate_gateways(gateways: &[String], ctx: &str) -> Result<()> {
     Ok(())
 }
 
+/// Разобрать gateway-подобный HTTP-URL (`https://gw/ipns/<name>` или
+/// `https://gw/ipfs/<cid>`) на `(kind, id)`.
+pub(crate) fn gateway_url_target(url: &str) -> Option<(&'static str, String)> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let (_authority, path) = rest.split_once('/')?;
+    let path = path.trim_matches('/');
+    let mut parts = path.split('/');
+    let kind = parts.next()?;
+    let id = parts.next()?;
+    if parts.next().is_some() || id.is_empty() {
+        return None;
+    }
+    match kind {
+        "ipns" => Some(("ipns", id.to_string())),
+        "ipfs" => Some(("ipfs", id.to_string())),
+        _ => None,
+    }
+}
+
+/// Базовые URL для HTTP-источника. Если исходный URL — это gateway-ссылка
+/// вида `<gateway>/ipns/<name>` или `<gateway>/ipfs/<cid>`, к ней добавляются
+/// остальные gateway'и из упорядоченного списка как fallback (исходный URL
+/// остаётся первым).
+pub(crate) fn http_source_bases(url: &str, gateway_csv: &str) -> Vec<String> {
+    let primary = url.trim_end_matches('/').to_string();
+    let mut out = vec![primary.clone()];
+    if let Some((kind, id)) = gateway_url_target(url) {
+        for gateway in parse_gateways(gateway_csv) {
+            let base = format!("{gateway}/{kind}/{id}");
+            if !out.contains(&base) {
+                out.push(base);
+            }
+        }
+    }
+    out
+}
+
 /// Нормализовать упорядоченный список gateway'ей: сохранить порядок
 /// (первый — приоритетный), убрать дубли.
 pub(crate) fn normalize_gateways(raw: &str, ctx: &str) -> Result<Vec<String>> {
@@ -399,6 +438,10 @@ impl Config {
                 .into_iter()
                 .map(|base| format!("{base}/{kind}/{id}"))
                 .collect()
+        } else if kind == "http" {
+            url.as_deref()
+                .map(|u| http_source_bases(u, &gateway))
+                .unwrap_or_default()
         } else {
             url.clone().into_iter().collect()
         };
@@ -730,6 +773,52 @@ mod tests {
         };
         assert!(Config::load(&bad).is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn http_gateway_url_gets_ordered_fallbacks() {
+        let args = BuildArgs {
+            source: Some("https://ipfs.filebase.io/ipns/k51test".into()),
+            ..Default::default()
+        };
+        let cfg = Config::load(&args).unwrap();
+        assert_eq!(cfg.source.kind, "http");
+        assert_eq!(
+            cfg.source.url.as_deref(),
+            Some("https://ipfs.filebase.io/ipns/k51test")
+        );
+        assert_eq!(
+            cfg.runtime_sources,
+            vec![
+                "https://ipfs.filebase.io/ipns/k51test",
+                "https://ipfs.io/ipns/k51test",
+            ]
+        );
+
+        assert_eq!(
+            http_source_bases(
+                "https://ipfs.filebase.io/ipfs/bafkreitest/",
+                "https://dweb.link,https://ipfs.io"
+            ),
+            vec![
+                "https://ipfs.filebase.io/ipfs/bafkreitest",
+                "https://dweb.link/ipfs/bafkreitest",
+                "https://ipfs.io/ipfs/bafkreitest",
+            ]
+        );
+        assert_eq!(
+            http_source_bases("https://repo.example.org", "https://dweb.link"),
+            vec!["https://repo.example.org"]
+        );
+        assert_eq!(
+            gateway_url_target("https://gw.example/ipns/k51test"),
+            Some(("ipns", "k51test".to_string()))
+        );
+        assert_eq!(
+            gateway_url_target("https://gw.example/ipfs/bafkreitest"),
+            Some(("ipfs", "bafkreitest".to_string()))
+        );
+        assert!(gateway_url_target("https://gw.example/repo").is_none());
     }
 
     #[test]

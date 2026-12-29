@@ -5,12 +5,16 @@
 //! (тот же стек, что `appspec repo serve`).
 
 use anyhow::{bail, Context, Result};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_ATTEMPTS: usize = 3;
+const RETRY_BASE_MS: u64 = 500;
+const MAX_RETRY_AFTER_SECS: u64 = 5;
 
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
@@ -53,7 +57,7 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
             bail!("GET {url}: redirect loop at {current}");
         }
         seen.push(current.clone());
-        let (status, headers, mut body) = request_once(&current, "GET")?;
+        let (status, headers, mut body) = request_with_retry(&current, "GET")?;
 
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             let loc = headers
@@ -103,9 +107,113 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>> {
 
 type RawResponse = (u16, Vec<(String, String)>, Vec<u8>);
 
+fn is_retryable(status: u16) -> bool {
+    status == 408 || status == 425 || status == 429 || (500..=599).contains(&status)
+}
+
+/// Short server hint (`Retry-After: N`) or exponential backoff.
+///
+/// A long Retry-After is returned as `None`: waiting tens of seconds on one
+/// rate-limited gateway is worse than failing fast so the caller can try the
+/// next gateway in the ordered list.
+fn retry_delay(headers: &[(String, String)], attempt: usize) -> Option<Duration> {
+    if let Some((_, value)) = headers.iter().find(|(k, _)| k == "retry-after") {
+        if let Ok(secs) = value.trim().parse::<u64>() {
+            if secs > MAX_RETRY_AFTER_SECS {
+                return None;
+            }
+            return Some(Duration::from_secs(secs));
+        }
+    }
+    let shift = attempt.min(5) as u32;
+    Some(Duration::from_millis(
+        RETRY_BASE_MS.saturating_mul(1 << shift),
+    ))
+}
+
+fn host_of(url: &str) -> String {
+    url.split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(url)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn cooldown_map() -> &'static Mutex<HashMap<String, Instant>> {
+    static MAP: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn in_cooldown(host: &str) -> bool {
+    let Ok(map) = cooldown_map().lock() else {
+        return false;
+    };
+    map.get(host).is_some_and(|until| Instant::now() < *until)
+}
+
+fn set_cooldown(host: &str, duration: Duration) {
+    if let Ok(mut map) = cooldown_map().lock() {
+        map.insert(host.to_string(), Instant::now() + duration);
+    }
+}
+
+fn clear_cooldown(host: &str) {
+    if let Ok(mut map) = cooldown_map().lock() {
+        map.remove(host);
+    }
+}
+
+fn request_with_retry(url: &str, method: &str) -> Result<RawResponse> {
+    // After a gateway answers 429/5xx and retries are exhausted, try it at
+    // most once per request for a short period instead of waiting through a
+    // full backoff before falling back to the next gateway on every file.
+    let host = host_of(url);
+    let max_attempts = if in_cooldown(&host) { 1 } else { MAX_ATTEMPTS };
+    let mut last_error: Option<anyhow::Error> = None;
+    for attempt in 0..max_attempts {
+        match request_once(url, method) {
+            Ok((status, headers, body)) => {
+                if !is_retryable(status) {
+                    clear_cooldown(&host);
+                    return Ok((status, headers, body));
+                }
+                if attempt + 1 < max_attempts {
+                    if let Some(delay) = retry_delay(&headers, attempt) {
+                        if !delay.is_zero() {
+                            std::thread::sleep(delay);
+                        }
+                        continue;
+                    }
+                }
+                let cooldown = headers
+                    .iter()
+                    .find(|(k, _)| k == "retry-after")
+                    .and_then(|(_, v)| v.trim().parse::<u64>().ok())
+                    .filter(|s| *s > MAX_RETRY_AFTER_SECS)
+                    .map(Duration::from_secs)
+                    .unwrap_or(Duration::from_secs(30));
+                set_cooldown(&host, cooldown);
+                return Ok((status, headers, body));
+            }
+            Err(e) => {
+                last_error = Some(e);
+                if attempt + 1 < max_attempts {
+                    let delay = Duration::from_millis(RETRY_BASE_MS << attempt.min(5));
+                    std::thread::sleep(delay);
+                    continue;
+                }
+                set_cooldown(&host, Duration::from_secs(30));
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("request to {url} failed")))
+}
+
 /// `POST` без тела (например, Kubo API `/api/v0/name/resolve`).
 pub fn post(url: &str) -> Result<Option<Vec<u8>>> {
-    let (status, _headers, body) = request_once(url, "POST")?;
+    let (status, _headers, body) = request_with_retry(url, "POST")?;
     if status == 404 {
         return Ok(None);
     }
@@ -351,5 +459,39 @@ mod tests {
         let html = "<html><head><title>Too Many Requests</title></head><body>429</body></html>";
         assert_eq!(body_snippet(html), "Too Many Requests");
         assert_eq!(body_snippet("<html>\n<body>boom</body></html>"), "boom");
+    }
+
+    #[test]
+    fn retries_429_when_retry_after_is_short() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for attempt in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).is_err() || h.trim().is_empty() {
+                        break;
+                    }
+                }
+                if attempt == 0 {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 4\r\nConnection: close\r\n\r\nslow",
+                    );
+                } else {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    );
+                }
+            }
+        });
+        let body = get(&format!("http://127.0.0.1:{port}/x"))
+            .unwrap()
+            .expect("body");
+        assert_eq!(body, b"ok");
+        server.join().unwrap();
     }
 }
