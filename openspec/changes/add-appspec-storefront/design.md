@@ -173,11 +173,14 @@ back to the last-known-good model and shows a banner.
 - A higher `schema` than supported is a hard stop for the runtime: banner plus
   SSG base, never a broken page.
 
-Card actions: a source link (`catalog.links.source` or repo `url`) and a
-"Start" button linking to `appspec://<cid>` when an IPFS CID is present; the
-handler downloads and runs the package, so separate install/run buttons are
-not emitted. Missing URL/CID hides the corresponding control. The `appspec`
-scheme joins the URL allowlist.
+Card actions: a source link (`catalog.links.source` or repo `url`), a
+"Start" button linking to `appspec://<cid>` and an "Install" button linking to
+`appspec://<cid>?=install` when an IPFS CID is present. Start downloads and
+runs the SIF directly; Install pulls/installs the package into the user scope
+and launches it (network sources add `repo`, `name`, `version` query
+parameters). Every version row in the history exposes the same two actions.
+Missing URL/CID hides the corresponding control. The `appspec` scheme joins
+the URL allowlist.
 
 ### 13. Self-update and optional service worker
 

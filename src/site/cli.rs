@@ -46,7 +46,7 @@ impl Command {
 
 #[derive(Args, Debug, Clone)]
 pub struct InitArgs {
-    /// Источник метаданных: путь, http(s):// URL или ipns://<name>
+    /// Источник метаданных: путь, http(s):// URL, ipns://<name> или ipfs://<cid>
     #[arg(long, value_name = "SOURCE")]
     pub source: String,
 
@@ -58,8 +58,9 @@ pub struct InitArgs {
     #[arg(long, value_name = "INTERVAL", default_value = "60m")]
     pub refresh: String,
 
-    /// HTTP-gateway для IPNS (список через запятую)
-    #[arg(long, value_name = "URL")]
+    /// HTTP-gateway для IPNS/IPFS (упорядоченный список через запятую; первый
+    /// имеет приоритет; alias: --gateway)
+    #[arg(long, alias = "gateway", value_name = "URL")]
     pub ipns_gateway: Option<String>,
 
     /// Языки через запятую, первый — primary
@@ -85,16 +86,17 @@ pub struct BuildArgs {
     #[arg(long, value_name = "PATH", conflicts_with = "from")]
     pub root: Option<PathBuf>,
 
-    /// HTTP-источник метаданных
+    /// HTTP-источник метаданных (http(s)://, ipns://<name>, ipfs://<cid>)
     #[arg(long, value_name = "URL", conflicts_with = "root")]
     pub from: Option<String>,
 
-    /// Источник: путь, http(s):// URL или ipns://<name>
+    /// Источник: путь, http(s):// URL, ipns://<name> или ipfs://<cid>
     #[arg(long, value_name = "SOURCE", conflicts_with_all = ["root", "from"])]
     pub source: Option<String>,
 
-    /// HTTP-gateway для IPNS (список через запятую; по умолчанию https://ipfs.io)
-    #[arg(long, value_name = "URL")]
+    /// HTTP-gateway для IPNS/IPFS (упорядоченный список через запятую; первый
+    /// имеет приоритет, локальный gateway просто ставится первым; alias: --gateway)
+    #[arg(long, alias = "gateway", value_name = "URL")]
     pub ipns_gateway: Option<String>,
 
     /// HTTPS-прокси для HTTP-источников в браузере (шаблон с {url});

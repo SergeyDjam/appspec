@@ -58,9 +58,12 @@ pub struct SourceConfig {
     pub profile: Option<String>,
     pub trusted_keys: Vec<PathBuf>,
     pub allow_unsigned: bool,
-    /// `local` | `http` | `ipns`.
+    /// `local` | `http` | `ipns` | `ipfs`.
     pub kind: String,
     pub ipns: Option<String>,
+    pub ipfs: Option<String>,
+    /// Упорядоченный список gateway'ей через запятую; первый — приоритетный
+    /// (локальный gateway просто ставится первым).
     pub ipns_gateway: Option<String>,
 }
 
@@ -70,6 +73,29 @@ pub(crate) fn parse_gateways(raw: &str) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(|s| s.trim_end_matches('/').to_string())
         .collect()
+}
+
+pub(crate) fn validate_gateways(gateways: &[String], ctx: &str) -> Result<()> {
+    for g in gateways {
+        if !g.starts_with("http://") && !g.starts_with("https://") {
+            bail!("{ctx}: gateway URL must start with http:// or https://, got `{g}`");
+        }
+    }
+    Ok(())
+}
+
+/// Нормализовать упорядоченный список gateway'ей: сохранить порядок
+/// (первый — приоритетный), убрать дубли.
+pub(crate) fn normalize_gateways(raw: &str, ctx: &str) -> Result<Vec<String>> {
+    let list = parse_gateways(raw);
+    validate_gateways(&list, ctx)?;
+    let mut out = Vec::new();
+    for g in list {
+        if !out.contains(&g) {
+            out.push(g);
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize, Default)]
@@ -119,6 +145,10 @@ struct RawSource {
     #[serde(default)]
     ipns: Option<String>,
     #[serde(default)]
+    ipfs: Option<String>,
+    /// Упорядоченный список IPFS/IPNS gateway'ей через запятую (первый —
+    /// приоритетный; локальный gateway просто ставится первым).
+    #[serde(default, alias = "gateway", alias = "gateways", alias = "ipfs_gateway")]
     ipns_gateway: Option<String>,
     #[serde(default)]
     profile: Option<String>,
@@ -231,27 +261,41 @@ impl Config {
             bail!("at least one language is required");
         }
 
-        let gateway = args
+        let gateway_raw = args
             .ipns_gateway
             .clone()
             .or_else(|| raw.source.ipns_gateway.clone())
             .unwrap_or_else(|| DEFAULT_IPNS_GATEWAY.to_string());
+        let merged = normalize_gateways(&gateway_raw, "IPFS/IPNS gateway")?;
+        if merged.is_empty() {
+            bail!("no IPFS/IPNS gateways configured");
+        }
+        let gateway = merged.join(",");
 
         let mut root = args.root.clone().or_else(|| raw.source.root.clone());
         let mut url = args.from.clone().or_else(|| raw.source.url.clone());
         let mut ipns = raw.source.ipns.clone();
+        let mut ipfs = raw.source.ipfs.clone();
         let mut kind = raw.source.kind.clone();
 
         if let Some(src) = &args.source {
             if let Some(name) = src.strip_prefix("ipns://") {
                 ipns = Some(name.trim_end_matches('/').to_string());
+                ipfs = None;
                 kind = Some("ipns".into());
+                root = None;
+                url = None;
+            } else if let Some(cid) = src.strip_prefix("ipfs://") {
+                ipfs = Some(cid.trim_end_matches('/').to_string());
+                ipns = None;
+                kind = Some("ipfs".into());
                 root = None;
                 url = None;
             } else if src.starts_with("http://") || src.starts_with("https://") {
                 url = Some(src.clone());
                 kind = Some("http".into());
                 ipns = None;
+                ipfs = None;
             } else if src.contains("://") {
                 bail!("unsupported --source scheme: {src}");
             } else {
@@ -259,24 +303,29 @@ impl Config {
                 kind = Some("local".into());
                 url = None;
                 ipns = None;
+                ipfs = None;
             }
         }
 
         if let Some(u) = url.clone() {
             if let Some(name) = u.strip_prefix("ipns://") {
                 ipns = Some(name.trim_end_matches('/').to_string());
+                ipfs = None;
                 url = None;
                 kind = Some("ipns".into());
-            } else if u.starts_with("ipfs://") {
-                bail!(
-                    "ipfs:// source requires an HTTP gateway; use ipns:// or --source <http URL>"
-                );
+            } else if let Some(cid) = u.strip_prefix("ipfs://") {
+                ipfs = Some(cid.trim_end_matches('/').to_string());
+                ipns = None;
+                url = None;
+                kind = Some("ipfs".into());
             }
         }
 
         let kind = kind.unwrap_or_else(|| {
             if ipns.is_some() {
                 "ipns".to_string()
+            } else if ipfs.is_some() {
+                "ipfs".to_string()
             } else if url.is_some() {
                 "http".to_string()
             } else {
@@ -291,11 +340,21 @@ impl Config {
                         "[source].kind = \"ipns\" requires [source].ipns or --source ipns://<name>"
                     );
                 };
-                let first = parse_gateways(&gateway)
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| anyhow!("no IPNS gateways configured"))?;
+                let first = merged
+                    .first()
+                    .ok_or_else(|| anyhow!("no IPFS/IPNS gateways configured"))?;
                 url = Some(format!("{first}/ipns/{name}"));
+            }
+            "ipfs" => {
+                let Some(cid) = ipfs.clone().filter(|c| !c.trim().is_empty()) else {
+                    bail!(
+                        "[source].kind = \"ipfs\" requires [source].ipfs or --source ipfs://<cid>"
+                    );
+                };
+                let first = merged
+                    .first()
+                    .ok_or_else(|| anyhow!("no IPFS/IPNS gateways configured"))?;
+                url = Some(format!("{first}/ipfs/{cid}"));
             }
             "http" => {
                 if url.is_none() {
@@ -303,11 +362,11 @@ impl Config {
                 }
             }
             "local" => {
-                if url.is_some() || ipns.is_some() {
-                    bail!("local source cannot be combined with url/ipns");
+                if url.is_some() || ipns.is_some() || ipfs.is_some() {
+                    bail!("local source cannot be combined with url/ipns/ipfs");
                 }
             }
-            other => bail!("unknown [source].kind: {other} (expected local|http|ipns)"),
+            other => bail!("unknown [source].kind: {other} (expected local|http|ipns|ipfs)"),
         }
 
         if root.is_some() && url.is_some() {
@@ -330,11 +389,15 @@ impl Config {
         let base_url = args.base_url.clone().unwrap_or(raw.site.base_url.clone());
         let mut runtime_sources: Vec<String> = if !runtime_enabled {
             Vec::new()
-        } else if kind == "ipns" {
-            let name = ipns.as_deref().unwrap_or("");
+        } else if kind == "ipns" || kind == "ipfs" {
+            let id = if kind == "ipns" {
+                ipns.as_deref().unwrap_or("")
+            } else {
+                ipfs.as_deref().unwrap_or("")
+            };
             parse_gateways(&gateway)
                 .into_iter()
-                .map(|base| format!("{base}/ipns/{name}"))
+                .map(|base| format!("{base}/{kind}/{id}"))
                 .collect()
         } else {
             url.clone().into_iter().collect()
@@ -389,6 +452,7 @@ impl Config {
             allow_unsigned: args.allow_unsigned || raw.source.allow_unsigned,
             kind,
             ipns,
+            ipfs,
             ipns_gateway: Some(gateway),
         };
 
@@ -449,6 +513,8 @@ impl Config {
 fn source_kind_for_runtime(source: &SourceConfig) -> String {
     if source.ipns.is_some() {
         "ipns".to_string()
+    } else if source.ipfs.is_some() {
+        "ipfs".to_string()
     } else if source.url.is_some() {
         "http".to_string()
     } else {
@@ -571,6 +637,99 @@ mod tests {
         };
         let cfg = Config::load(&http).unwrap();
         assert_eq!(cfg.runtime_sources.len(), 2);
+    }
+
+    #[test]
+    fn gateway_list_order_is_preserved_and_deduplicated() {
+        let args = BuildArgs {
+            source: Some("ipns://k51test".into()),
+            ipns_gateway: Some(
+                "http://127.0.0.1:8080/,https://ipfs.io,http://127.0.0.1:8080,https://dweb.link"
+                    .into(),
+            ),
+            base_url: Some("http://localhost:8080".into()),
+            ..Default::default()
+        };
+        let cfg = Config::load(&args).unwrap();
+        assert_eq!(
+            cfg.source.ipns_gateway.as_deref(),
+            Some("http://127.0.0.1:8080,https://ipfs.io,https://dweb.link")
+        );
+        assert_eq!(
+            cfg.source.url.as_deref(),
+            Some("http://127.0.0.1:8080/ipns/k51test")
+        );
+        assert_eq!(
+            cfg.runtime_sources,
+            vec![
+                "http://127.0.0.1:8080/ipns/k51test",
+                "https://ipfs.io/ipns/k51test",
+                "https://dweb.link/ipns/k51test",
+            ]
+        );
+
+        let https = BuildArgs {
+            base_url: Some("https://user.github.io/appspec".into()),
+            ..args.clone()
+        };
+        let cfg_https = Config::load(&https).unwrap();
+        assert_eq!(
+            cfg_https.runtime_sources,
+            vec![
+                "https://ipfs.io/ipns/k51test",
+                "https://dweb.link/ipns/k51test",
+            ],
+            "HTTP gateway is filtered from browser runtime on HTTPS unless proxied"
+        );
+        let proxied = BuildArgs {
+            runtime_proxy: Some("https://proxy.example/fetch?url={url}".into()),
+            ..https
+        };
+        let cfg_proxied = Config::load(&proxied).unwrap();
+        assert_eq!(
+            cfg_proxied.runtime_sources.first().map(String::as_str),
+            Some("http://127.0.0.1:8080/ipns/k51test")
+        );
+    }
+
+    #[test]
+    fn config_ipfs_source_and_gateway_alias() {
+        let dir =
+            std::env::temp_dir().join(format!("appspec-site-ipfs-src-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let cfg_path = dir.join("site.toml");
+        std::fs::write(
+            &cfg_path,
+            "[source]\nkind = \"ipfs\"\nipfs = \"bafkreitest\"\ngateway = \"http://127.0.0.1:8080, https://ipfs.io\"\n",
+        )
+        .unwrap();
+        let args = BuildArgs {
+            config: Some(cfg_path.clone()),
+            ..Default::default()
+        };
+        let cfg = Config::load(&args).unwrap();
+        assert_eq!(cfg.source.kind, "ipfs");
+        assert_eq!(cfg.source.ipfs.as_deref(), Some("bafkreitest"));
+        assert_eq!(cfg.runtime_kind, "ipfs");
+        assert_eq!(
+            cfg.source.url.as_deref(),
+            Some("http://127.0.0.1:8080/ipfs/bafkreitest")
+        );
+        assert_eq!(
+            cfg.runtime_sources,
+            vec![
+                "http://127.0.0.1:8080/ipfs/bafkreitest",
+                "https://ipfs.io/ipfs/bafkreitest",
+            ]
+        );
+
+        let bad = BuildArgs {
+            source: Some("ipns://k51test".into()),
+            ipns_gateway: Some("ftp://127.0.0.1:8080".into()),
+            ..Default::default()
+        };
+        assert!(Config::load(&bad).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

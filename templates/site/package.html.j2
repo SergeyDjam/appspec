@@ -6,7 +6,7 @@
   <span>{{ package.display_name }}</span>
 </nav>
 
-<header class="package-header" data-package-page="{{ package.name }}">
+<header class="package-header" data-package-page="{{ package.name }}" data-package-version="{{ package.key }}">
   <img class="package-icon" src="{{ icon_href }}" alt="{{ strings['action.icon'] }} {{ package.display_name }}" width="84" height="84">
   <div>
     <h1 class="package-title" data-field="title">{{ package.display_name }}</h1>
@@ -24,9 +24,10 @@
 {% if not package.is_latest %}<p class="notice">{{ strings['label.not_latest'] }}</p>{% endif %}
 
 <div class="actions">
-  {% if package.is_latest %}<a class="btn primary" data-field="start"{% if package.ipfs_cid %} href="appspec://{{ package.ipfs_cid }}"{% else %} hidden{% endif %}>{{ strings['action.start'] }}</a>{% endif %}
+  <a class="btn primary" data-field="start"{% if package.start_href %} href="{{ package.start_href }}"{% else %} hidden{% endif %}>{{ strings['action.start'] }}</a>
+  <a class="btn" data-field="install"{% if package.install_href %} href="{{ package.install_href }}"{% else %} hidden{% endif %}>{{ strings['action.install'] }}</a>
   <a class="btn" href="{{ package.meta_href }}">{{ strings['action.metadata'] }}</a>
-  {% if package.is_latest %}<a class="btn" data-field="ipfs"{% if package.ipfs_url %} href="{{ package.ipfs_url }}"{% else %} hidden{% endif %} rel="noopener">{{ strings['action.ipfs'] }}</a>{% endif %}
+  <a class="btn" data-field="ipfs"{% if package.ipfs_url %} href="{{ package.ipfs_url }}"{% else %} hidden{% endif %} rel="noopener">{{ strings['action.ipfs'] }}</a>
 </div>
 
 {% if description_html %}
@@ -88,6 +89,7 @@
         <th>{{ strings['label.arch'] }}</th>
         <th>{{ strings['label.built'] }}</th>
         <th>{{ strings['label.size'] }}</th>
+        <th>{{ strings['label.actions'] }}</th>
       </tr>
     </thead>
     <tbody data-runtime-versions="recent">
@@ -100,6 +102,10 @@
         <td>{{ v.arch }}</td>
         <td>{{ v.built_at }}</td>
         <td>{{ v.size }}</td>
+        <td class="version-actions">
+          {% if v.start_href %}<a class="btn-small primary" href="{{ v.start_href }}">{{ strings['action.start'] }}</a>{% endif %}
+          {% if v.install_href %}<a class="btn-small" href="{{ v.install_href }}">{{ strings['action.install'] }}</a>{% endif %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>
@@ -114,6 +120,7 @@
           <th>{{ strings['label.arch'] }}</th>
           <th>{{ strings['label.built'] }}</th>
           <th>{{ strings['label.size'] }}</th>
+          <th>{{ strings['label.actions'] }}</th>
         </tr>
       </thead>
       <tbody data-runtime-versions="older">
@@ -123,6 +130,10 @@
           <td>{{ v.arch }}</td>
           <td>{{ v.built_at }}</td>
           <td>{{ v.size }}</td>
+          <td class="version-actions">
+            {% if v.start_href %}<a class="btn-small primary" href="{{ v.start_href }}">{{ strings['action.start'] }}</a>{% endif %}
+            {% if v.install_href %}<a class="btn-small" href="{{ v.install_href }}">{{ strings['action.install'] }}</a>{% endif %}
+          </td>
         </tr>
         {% endfor %}
       </tbody>

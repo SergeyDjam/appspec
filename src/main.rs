@@ -2403,7 +2403,194 @@ fn cmd_clean_bundle(bundle_path: &Path, purge: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_run_appspec_uri(cid: &str, dry_run: bool, app_args: &[String]) -> Result<()> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppspecUriAction {
+    Run,
+    Install,
+}
+
+#[derive(Debug, Clone)]
+struct AppspecUri {
+    cid: String,
+    action: AppspecUriAction,
+    repo: Option<String>,
+    package: Option<String>,
+    version: Option<String>,
+}
+
+impl AppspecUri {
+    fn package_target(&self) -> Result<Option<String>> {
+        let Some(name) = &self.package else {
+            if self.repo.is_some() {
+                bail!("appspec://: параметр repo требует name");
+            }
+            if self.version.is_some() {
+                bail!("appspec://: параметр version требует name");
+            }
+            return Ok(None);
+        };
+        let target = match &self.version {
+            Some(version) => format!("{name}:{version}"),
+            None => name.clone(),
+        };
+        crate::repo::run_package::parse_package_ref(&target)?;
+        Ok(Some(target))
+    }
+}
+
+fn uri_percent_decode(raw: &str) -> Result<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    bail!("appspec://: неполное percent-кодирование в `{raw}`");
+                }
+                let hi = uri_hex(bytes[i + 1])
+                    .ok_or_else(|| anyhow!("appspec://: неверный %-код в `{raw}`"))?;
+                let lo = uri_hex(bytes[i + 2])
+                    .ok_or_else(|| anyhow!("appspec://: неверный %-код в `{raw}`"))?;
+                out.push((hi << 4) | lo);
+                i += 3;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).context("appspec://: параметры URI не являются UTF-8")
+}
+
+fn uri_hex(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn validate_uri_repo(repo: &str) -> Result<()> {
+    if repo.is_empty() || repo.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        bail!("appspec://: недопустимый источник репозитория `{repo}`");
+    }
+    let lower = repo.to_ascii_lowercase();
+    if !(lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("ipns://")
+        || lower.starts_with("ipfs://"))
+    {
+        bail!(
+            "appspec://: неподдерживаемый источник репозитория `{repo}` \
+             (ожидается http://, https://, ipns:// или ipfs://)"
+        );
+    }
+    Ok(())
+}
+
+fn parse_appspec_uri(raw: &str) -> Result<AppspecUri> {
+    let raw = raw.split('#').next().unwrap_or(raw);
+    let (host, query) = raw.split_once('?').unwrap_or((raw, ""));
+    let cid = host.trim();
+    if cid.is_empty() {
+        bail!("appspec://: пустой CID");
+    }
+    if cid.contains('/') || cid.contains("..") {
+        bail!("appspec://: недопустимый CID `{cid}`");
+    }
+    crate::repo::ipfs::validate_cid(cid)?;
+
+    let mut action: Option<String> = None;
+    let mut repo = None;
+    let mut package = None;
+    let mut version = None;
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        let (key_raw, value_raw) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = uri_percent_decode(key_raw)?;
+        let value = uri_percent_decode(value_raw)?;
+        let key_lower = key.to_ascii_lowercase();
+        let value_trim = value.trim();
+        if key_lower.is_empty() {
+            if !value_trim.is_empty() {
+                action = Some(value_trim.to_string());
+            }
+        } else if key_lower == "action" {
+            action = Some(value_trim.to_string());
+        } else if key_lower == "install" {
+            let truthy = value_trim.is_empty()
+                || matches!(
+                    value_trim.to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on" | "install"
+                );
+            if truthy {
+                action = Some("install".to_string());
+            } else if action.is_none() {
+                action = Some("run".to_string());
+            }
+        } else if matches!(key_lower.as_str(), "repo" | "from" | "source") {
+            repo = Some(value_trim.to_string());
+        } else if matches!(key_lower.as_str(), "name" | "package" | "pkg") {
+            package = Some(value_trim.to_string());
+        } else if matches!(key_lower.as_str(), "version" | "ver" | "release") {
+            version = Some(value_trim.to_string());
+        }
+    }
+
+    let action = match action
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        None | Some("run") | Some("start") | Some("open") => AppspecUriAction::Run,
+        Some("install") => AppspecUriAction::Install,
+        Some(other) => bail!("appspec://: неизвестное действие `{other}`"),
+    };
+
+    if let Some(repo) = &repo {
+        validate_uri_repo(repo)?;
+    }
+    if let Some(package) = &package {
+        if package.is_empty() {
+            bail!("appspec://: пустое имя пакета");
+        }
+    }
+    if let Some(version) = &version {
+        if version.is_empty() {
+            bail!("appspec://: пустая версия пакета");
+        }
+    }
+
+    let uri = AppspecUri {
+        cid: cid.to_string(),
+        action,
+        repo,
+        package,
+        version,
+    };
+    let _ = uri.package_target()?;
+    Ok(uri)
+}
+
+fn cmd_run_appspec_uri(uri: &str, dry_run: bool, app_args: &[String]) -> Result<()> {
+    let uri = parse_appspec_uri(uri)?;
+    match uri.action {
+        AppspecUriAction::Run => run_appspec_cid(&uri.cid, dry_run, app_args),
+        AppspecUriAction::Install => {
+            if let Some(target) = uri.package_target()? {
+                install_appspec_from_repo(&uri, &target, dry_run, app_args)
+            } else {
+                install_appspec_from_cid(&uri.cid, dry_run, app_args)
+            }
+        }
+    }
+}
+
+fn fetch_appspec_cid(cid: &str) -> Result<(PathBuf, PathBuf)> {
     let cid = cid.trim();
     if cid.is_empty() {
         bail!("appspec://: пустой CID");
@@ -2443,7 +2630,11 @@ fn cmd_run_appspec_uri(cid: &str, dry_run: bool, app_args: &[String]) -> Result<
         fs::copy(&fetched, &sif)
             .with_context(|| format!("copy {} → {}", fetched.display(), sif.display()))?;
     }
+    Ok((spec_path, sif))
+}
 
+fn run_appspec_cid(cid: &str, dry_run: bool, app_args: &[String]) -> Result<()> {
+    let (spec_path, sif) = fetch_appspec_cid(cid)?;
     if dry_run {
         log(format!(
             "dry-run: fetched {}; spec={} sif={}",
@@ -2454,6 +2645,74 @@ fn cmd_run_appspec_uri(cid: &str, dry_run: bool, app_args: &[String]) -> Result<
         return Ok(());
     }
     cmd_run_app(&spec_path, false, app_args)
+}
+
+fn launch_installed(name: &str, dry_run: bool, app_args: &[String]) -> Result<()> {
+    if dry_run {
+        log(format!("dry-run: installed {name}; not executing"));
+        return Ok(());
+    }
+    let launcher = find_installed_launcher(name)
+        .ok_or_else(|| anyhow!("установленный launcher для `{name}` не найден"))?;
+    log(format!("Running {}", launcher.display()));
+    let status = Command::new("/bin/sh")
+        .arg(&launcher)
+        .args(app_args)
+        .status()
+        .with_context(|| format!("spawning {}", launcher.display()))?;
+    if !status.success() {
+        bail!("installed launcher вернул ошибку");
+    }
+    Ok(())
+}
+
+fn install_appspec_from_cid(cid: &str, dry_run: bool, app_args: &[String]) -> Result<()> {
+    let (spec_path, _sif) = fetch_appspec_cid(cid)?;
+    let opts = crate::install::InstallOpts {
+        scope: crate::install::Scope::User,
+        with_desktop: true,
+        with_ipfs: false,
+    };
+    let manifest = crate::install::install(&spec_path, opts)?;
+    write_install_registry(
+        crate::install::Scope::User,
+        &manifest.name,
+        "sif",
+        cid,
+        &manifest.launcher,
+    )?;
+    log(format!(
+        "installed: {} (scope={})",
+        manifest.name, manifest.scope
+    ));
+    launch_installed(&manifest.name, dry_run, app_args)
+}
+
+fn install_appspec_from_repo(
+    uri: &AppspecUri,
+    target: &str,
+    dry_run: bool,
+    app_args: &[String],
+) -> Result<()> {
+    let (name, _) = crate::repo::run_package::parse_package_ref(target)?;
+    let origin = uri.repo.as_deref().unwrap_or("<default sources>");
+    log(format!("appspec://: installing {} from {}", target, origin));
+    let opts = crate::install::InstallOpts {
+        scope: crate::install::Scope::User,
+        with_desktop: true,
+        with_ipfs: false,
+    };
+    install_package(
+        target,
+        opts,
+        uri.repo.as_deref(),
+        None,
+        None,
+        &[],
+        false,
+        crate::repo::share::ShareConsent::Ask,
+    )?;
+    launch_installed(&name, dry_run, app_args)
 }
 
 fn find_in_path(name: &str) -> Option<PathBuf> {
@@ -2528,7 +2787,7 @@ fn cmd_scheme(cmd: SchemeCommand) -> Result<()> {
                 "[Desktop Entry]\n\
                  Type=Application\n\
                  Name=Appspec package\n\
-                 Comment=Open appspec://CID packages\n\
+                 Comment=Open or install appspec://CID packages\n\
                  Exec=\"{exe}\" run %u\n\
                  MimeType=x-scheme-handler/appspec;\n\
                  NoDisplay=true\n\
@@ -2613,6 +2872,39 @@ fn cmd_mcp(args: &[String]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod uri_tests {
+    use super::{parse_appspec_uri, AppspecUriAction};
+
+    #[test]
+    fn parses_install_shorthand_and_repo_context() {
+        let uri = parse_appspec_uri("bafkreitest?=install").unwrap();
+        assert_eq!(uri.action, AppspecUriAction::Install);
+        assert!(uri.package_target().unwrap().is_none());
+
+        let uri = parse_appspec_uri(
+            "bafkreitest?action=install&repo=ipns%3A%2F%2Fk51test&name=foo&version=1.0-1",
+        )
+        .unwrap();
+        assert_eq!(uri.action, AppspecUriAction::Install);
+        assert_eq!(uri.repo.as_deref(), Some("ipns://k51test"));
+        assert_eq!(uri.package_target().unwrap().as_deref(), Some("foo:1.0-1"));
+
+        let flag = parse_appspec_uri("bafkreitest?install").unwrap();
+        assert_eq!(flag.action, AppspecUriAction::Install);
+    }
+
+    #[test]
+    fn default_action_is_run_and_repo_is_restricted() {
+        let uri = parse_appspec_uri("bafkreitest").unwrap();
+        assert_eq!(uri.action, AppspecUriAction::Run);
+        assert!(parse_appspec_uri("bafkreitest?=start").is_ok());
+        assert!(parse_appspec_uri("bafkreitest?=install&repo=file%3A%2F%2F%2Ftmp").is_err());
+        assert!(parse_appspec_uri("bafkreitest?=install&name=../evil").is_err());
+        assert!(parse_appspec_uri("bafkreitest?=bogus").is_err());
+    }
 }
 
 #[cfg(test)]

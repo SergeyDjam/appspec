@@ -5,6 +5,53 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.48] - 2026-12-27
+
+### Added
+
+- **Start and Install actions for package versions on the storefront.**
+  Package cards, package pages and every row of the version history (including
+  previous versions, formerly labelled “Older versions” / «Старые версии»)
+  now expose «Старт» (`appspec://<cid>`) and «Установить»
+  (`appspec://<cid>?=install`). The runtime refreshes both links for cards,
+  the current package page and version rows; a version page stays bound to
+  its own version instead of being overwritten with the latest facts.
+- **`appspec://<cid>?=install` scheme action.** `appspec run appspec://…`
+  accepts `?=install` / `?action=install` / `?install`: it pulls the package
+  from the repository (`repo`, `name`, `version` query parameters embedded by
+  network storefronts; only `http(s)://`, `ipns://`, `ipfs://` are accepted),
+  verifies and installs it into the user scope, then launches the installed
+  launcher. Without repository parameters it fetches the SIF by CID,
+  recovers the spec from SIF labels, installs and launches it. Plain
+  `appspec://<cid>` keeps the direct “Start” behaviour.
+- **Ordered IPFS/IPNS gateway list for `appspec site`.** The existing
+  `[source].ipns_gateway` / `--ipns-gateway` (alias `--gateway`) list is now
+  strictly ordered: the first entry has priority, so a local gateway is
+  simply placed first, e.g.
+  `ipns_gateway = "http://127.0.0.1:8080,https://ipfs.io,https://dweb.link"`.
+  Entries are validated and deduplicated preserving order; the same order is
+  used for build and runtime sources. At runtime on an HTTPS page a plain
+  HTTP gateway is still subject to mixed-content filtering unless
+  `[runtime] proxy` / HTTPS gateway is used.
+- **`ipfs://<cid>` source for storefront.** `site.toml`
+  (`[source] kind = "ipfs"`, `ipfs = "..."`), `--source ipfs://<cid>` and
+  `site init` now accept raw IPFS CID sources, resolved through the same
+  gateway list (`<gateway>/ipfs/<cid>/index.json`, fallback `<gateway>/ipfs/<cid>`).
+  `gateway`/`gateways`/`ipfs_gateway` are accepted as aliases for
+  `ipns_gateway`.
+
+### Fixed
+
+- **Gateway fallback on missing or invalid responses.** Site build tries the
+  next gateway in list order when a gateway is unreachable, returns 404/5xx,
+  or returns an invalid body: index responses are validated (UTF-8, JSON,
+  signature), `meta.json` is parsed before accepting, optional
+  `spec.appspec`/`manifest.json` and catalog TOML/JSON files are validated,
+  and 404 for optional files is treated as missing only when all gateways
+  returned 404/absent. Runtime `loadIndex` now validates JSON/model per
+  gateway and continues to the next source instead of stopping on the first
+  HTTP 200 with browser/gateway error HTML.
+
 ## [0.6.47] - 2026-12-26
 
 ### Added

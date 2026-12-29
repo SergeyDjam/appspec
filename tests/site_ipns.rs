@@ -138,6 +138,10 @@ fn ipns_gateway_builds_and_wires_runtime() {
         "CSP img-src must allow runtime icons from the gateway"
     );
     assert!(index.contains("appspec://bafkrei-foo-110"));
+    assert!(
+        index.contains("appspec://bafkrei-foo-110?=install&amp;repo=ipns%3A%2F%2Fk51test"),
+        "network install link must carry the IPNS repository source"
+    );
 
     assert_eq!(code2, 0, "file-target IPNS must build via the root URL");
     assert!(out2.join("data/catalog.json").is_file());

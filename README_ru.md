@@ -226,7 +226,11 @@ appspec site check --config ./site/site.toml --out ./site/public
 
 Витрина также генерирует RSS/Atom (`--no-feeds` отключает).
 `appspec scheme install` регистрирует обработчик `appspec://CID`, который
-использует кнопка «Старт».
+используют кнопки «Старт» и «Установить». «Старт» ведёт на `appspec://CID`
+и запускает пакет напрямую; «Установить» — на `appspec://CID?=install`
+(для сетевых источников добавляются `repo`, `name`, `version`), скачивает
+артефакты из репозитория, ставит пакет в пользовательский scope и запускает
+его. У прошлых версий в истории версий есть обе кнопки.
 
 GitHub Pages деплоится job’ами `pages-build`/`pages` в `ci.yml`.
 Переменная окружения `APPSPEC_SITE_SOURCE` (путь, `http(s)://` или
@@ -236,10 +240,12 @@ GitHub Pages деплоится job’ами `pages-build`/`pages` в `ci.yml`.
 на рабочие данные; при пустом источнике или fixture он выполняет
 build+check, но пропускает upload/deploy и не публикует каталог с
 fixture-данными. Устаревший `.github/workflows/pages.yml` заменён
-отключённой заглушкой — старую копию на remote нужно удалить. Для `ipns://` задайте
-`APPSPEC_IPNS_GATEWAY` — список raw gateway через запятую.
-Browser-only `*.ipns.inbrowser.link` не подходит для сборки — он отдаёт 403
-HTTP-клиентам.
+отключённой заглушкой — старую копию на remote нужно удалить. Для `ipns://`/`ipfs://` задайте `APPSPEC_IPNS_GATEWAY` (или
+`--ipns-gateway`) — упорядоченный список raw gateway через запятую: первый
+имеет приоритет, поэтому локальный gateway при необходимости ставится
+первым. При недоступности или неверном ответе сборка/рантайм переходят к
+следующему. Browser-only `*.ipns.inbrowser.link` не подходит для сборки —
+он отдаёт 403 HTTP-клиентам.
 
 См. [`docs/site.md`](docs/site.md) и
 [`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).

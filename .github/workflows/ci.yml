@@ -13,7 +13,7 @@ on:
         required: false
         type: string
       ipns_gateway:
-        description: "Comma-separated IPNS gateways; overrides APPSPEC_IPNS_GATEWAY"
+        description: "Ordered comma-separated IPNS/IPFS gateways (first has priority); overrides APPSPEC_IPNS_GATEWAY"
         required: false
         type: string
       runtime_proxy:
@@ -450,7 +450,7 @@ jobs:
 
           IPNS_ARGS=""
           case "$SOURCE" in
-            ipns://*) [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY" ;;
+            ipns://*|ipfs://*) [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY" ;;
           esac
           [ -z "$PROXY" ] || export APPSPEC_IPNS_PROXY="$PROXY"
 
@@ -608,7 +608,7 @@ jobs:
 
           IPNS_ARGS=""
           case "$SOURCE" in
-            ipns://*) [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY" ;;
+            ipns://*|ipfs://*) [ -z "$GATEWAY" ] || IPNS_ARGS="--ipns-gateway $GATEWAY" ;;
           esac
           [ -z "$PROXY" ] || export APPSPEC_IPNS_PROXY="$PROXY"
 

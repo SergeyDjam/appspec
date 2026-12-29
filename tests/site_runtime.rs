@@ -53,6 +53,11 @@ fn runtime_generates_assets_card_actions_and_csp() {
     assert!(index.contains("data-field=\"versions\">2</span>"));
     assert!(index.contains("data-field=\"releases\">2</span>"));
     assert!(index.contains("appspec://bafkrei-foo-110"));
+    assert!(index.contains("appspec://bafkrei-foo-110?=install"));
+    assert!(index.contains("data-runtime-install-label=\"Install\""));
+    let js = read(&out.join("assets/runtime.js"));
+    assert!(js.contains("?=install"));
+    assert!(js.contains("runtimeInstallLabel"));
     assert!(index.contains("Source"));
     assert!(!index.contains("appspec install"));
     assert!(!index.contains("appspec run"));
@@ -78,6 +83,9 @@ fn runtime_generates_assets_card_actions_and_csp() {
     let pkg = read(&out.join("p/foo/index.html"));
     assert!(pkg.contains("data-package-page=\"foo\""));
     assert!(pkg.contains("appspec://bafkrei-foo-110"));
+    assert!(pkg.contains("appspec://bafkrei-foo-110?=install"));
+    assert!(pkg.contains("appspec://bafkrei-foo-19"));
+    assert!(pkg.contains("data-runtime-versions=\"older\"") || pkg.contains("data-runtime-older"));
     assert!(pkg.contains("data-field=\"version\""));
     assert!(pkg.contains("data-field=\"version-badge\""));
     assert!(pkg.contains("data-field=\"sha256\""));
@@ -187,12 +195,21 @@ fn init_http_and_ipns_settings_and_validation() {
 
     let ipns = dir.join("ipns");
     let mut args = init_args("ipns://k51test", &ipns);
-    args.ipns_gateway = Some("https://dweb.link".to_string());
+    args.ipns_gateway = Some("http://127.0.0.1:8080,https://dweb.link".to_string());
     assert_eq!(run(Command::Init(args)), 0);
     let toml = read(&ipns.join("site.toml"));
     assert!(toml.contains("kind = \"ipns\""));
     assert!(toml.contains("ipns = \"k51test\""));
-    assert!(toml.contains("ipns_gateway = \"https://dweb.link\""));
+    assert!(toml.contains("ipns_gateway = \"http://127.0.0.1:8080,https://dweb.link\""));
+
+    let ipfs = dir.join("ipfs");
+    let mut args = init_args("ipfs://bafkreitest", &ipfs);
+    args.ipns_gateway = Some("https://ipfs.io".to_string());
+    assert_eq!(run(Command::Init(args)), 0);
+    let toml = read(&ipfs.join("site.toml"));
+    assert!(toml.contains("kind = \"ipfs\""));
+    assert!(toml.contains("ipfs = \"bafkreitest\""));
+    assert!(toml.contains("ipns_gateway = \"https://ipfs.io\""));
 
     let bad = dir.join("bad");
     assert_eq!(run(Command::Init(init_args("ftp://example.org", &bad))), 2);

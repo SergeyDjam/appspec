@@ -57,6 +57,33 @@
     typeof u === "string" && /^https?:\/\/[^\s"'<>]+$/i.test(u) ? u : "";
   const safeCid = (c) =>
     typeof c === "string" && /^[A-Za-z0-9._-]+$/.test(c) ? c : "";
+  const startLabel = ds.runtimeStartLabel || "Start";
+  const installLabel = ds.runtimeInstallLabel || "Install";
+  const startHref = (cid) => "appspec://" + cid;
+  const installHref = (cid, name, version) => {
+    let href = "appspec://" + cid + "?=install";
+    const repo = ds.runtimeRepo || "";
+    if (repo && name && version) {
+      href +=
+        "&repo=" +
+        encodeURIComponent(repo) +
+        "&name=" +
+        encodeURIComponent(name) +
+        "&version=" +
+        encodeURIComponent(version);
+    }
+    return href;
+  };
+  const setSchemeAction = (el, href) => {
+    if (!el) return;
+    if (href) {
+      el.href = href;
+      el.hidden = false;
+    } else {
+      el.removeAttribute("href");
+      el.hidden = true;
+    }
+  };
   const size = (n) => {
     if (!n) return "";
     if (n < 1024) return n + " B";
@@ -272,17 +299,15 @@
         src.hidden = true;
       }
     }
-    const start = card.querySelector('[data-field="start"]');
-    if (start) {
-      const cid = safeCid(p.cid);
-      if (cid) {
-        start.href = "appspec://" + cid;
-        start.hidden = false;
-      } else {
-        start.removeAttribute("href");
-        start.hidden = true;
-      }
-    }
+    const cid = safeCid(p.cid);
+    setSchemeAction(
+      card.querySelector('[data-field="start"]'),
+      cid ? startHref(cid) : "",
+    );
+    setSchemeAction(
+      card.querySelector('[data-field="install"]'),
+      cid ? installHref(cid, p.name, p.latestKey || p.version) : "",
+    );
   }
 
   function setAll(field, value) {
@@ -317,13 +342,32 @@
       td.textContent = text;
       tr.appendChild(td);
     }
+    const actions = document.createElement("td");
+    actions.className = "version-actions";
+    const cid = safeCid(v.ipfs_cid);
+    if (cid) {
+      const start = document.createElement("a");
+      start.className = "btn-small primary";
+      start.href = startHref(cid);
+      start.textContent = startLabel;
+      actions.appendChild(start);
+      const install = document.createElement("a");
+      install.className = "btn-small";
+      install.href = installHref(cid, pkg.name, v.key);
+      install.textContent = installLabel;
+      actions.appendChild(install);
+    }
+    tr.appendChild(actions);
     return tr;
   }
 
   function fillPage(p) {
     if (!page) return;
     const versions = (p.versions_list || []).slice().reverse();
-    const v = versions.length ? versions[0] : null;
+    const currentKey = page.dataset.packageVersion || "";
+    const v =
+      (currentKey && versions.find((x) => x.key === currentKey)) ||
+      (versions.length ? versions[0] : null);
     if (!v) return;
 
     const title = page.querySelector('[data-field="title"]');
@@ -355,17 +399,15 @@
     setAll("requires", (v.requires || []).join(", "));
     setAll("provides", (v.provides || []).join(", "));
 
-    const start = document.querySelector('[data-field="start"]');
-    if (start) {
-      const cid = safeCid(v.ipfs_cid);
-      if (cid) {
-        start.href = "appspec://" + cid;
-        start.hidden = false;
-      } else {
-        start.removeAttribute("href");
-        start.hidden = true;
-      }
-    }
+    const cid = safeCid(v.ipfs_cid);
+    setSchemeAction(
+      document.querySelector('[data-field="start"]'),
+      cid ? startHref(cid) : "",
+    );
+    setSchemeAction(
+      document.querySelector('[data-field="install"]'),
+      cid ? installHref(cid, p.name, v.key) : "",
+    );
     const ipfs = document.querySelector('[data-field="ipfs"]');
     if (ipfs) {
       const cid = safeCid(v.ipfs_cid);
@@ -414,7 +456,7 @@
     const olderCount = Math.max(0, versions.length - 3);
     if (olderSummary) {
       olderSummary.textContent =
-        (ds.runtimeOlderLabel || "Older versions") + " (" + olderCount + ")";
+        (ds.runtimeOlderLabel || "Previous versions") + " (" + olderCount + ")";
     }
     if (olderBox) olderBox.hidden = versions.length <= 3;
   }
@@ -525,10 +567,25 @@
     }
   }
 
+  async function fetchCandidate(url, headers) {
+    const res = await request(url, headers);
+    if (res.status === 304) return { notModified: true, res: res };
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    let data;
+    try {
+      data = await res.json();
+    } catch (e) {
+      throw new Error("invalid JSON");
+    }
+    const model = normalize(data);
+    if (!model) throw new Error("unsupported data");
+    return { res: res, data: data, model: model };
+  }
+
   async function loadIndex(headers) {
     const list = bases();
     if (kind === "local" || !list.length) {
-      return request(catalogHref, headers);
+      return fetchCandidate(catalogHref, headers);
     }
     let last = null;
     for (const base of list) {
@@ -538,9 +595,7 @@
         : [root + "/index.json", root];
       for (const url of candidates) {
         try {
-          const res = await request(url, headers);
-          if (res.status === 304 || res.ok) return res;
-          last = new Error("HTTP " + res.status);
+          return await fetchCandidate(url, headers);
         } catch (e) {
           last = e;
         }
@@ -557,26 +612,25 @@
     try {
       const headers = { accept: "application/json" };
       if (etag) headers["if-none-match"] = etag;
-      const res = await loadIndex(headers);
-      if (res.status === 304) {
+      const hit = await loadIndex(headers);
+      if (hit.notModified) {
         if (banner) banner.hidden = true;
         failures = 0;
         setStatus(label.updated + " " + now());
         return;
       }
-      if (!res.ok) throw new Error("HTTP " + res.status);
+      const res = hit.res;
+      const data = hit.data;
+      const model = hit.model;
       if (res.headers && typeof res.headers.get === "function") {
         const next = res.headers.get("etag");
         if (next) etag = next;
       }
-      const data = await res.json();
       try {
         localStorage.setItem("appspec-runtime:" + endpoint(), JSON.stringify(data));
       } catch (e) {
         /* storage disabled */
       }
-      const model = normalize(data);
-      if (!model) throw new Error("unsupported data");
       if (banner) banner.hidden = true;
       loaded = true;
       failures = 0;

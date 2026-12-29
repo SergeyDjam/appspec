@@ -22,38 +22,35 @@ pub enum Source {
 
 impl Source {
     pub fn open(cfg: &Config) -> Result<Self> {
-        if cfg.source.kind != "ipns" {
-            if let Some(url) = &cfg.source.url {
-                if url.starts_with("http://")
-                    || url.starts_with("https://")
-                    || url.starts_with("ipfs://")
-                {
-                    if url.starts_with("ipfs://") {
-                        bail!("ipfs:// source requires --index-only and an HTTP gateway; not supported in v1");
-                    }
-                    return Ok(Source::Http(vec![url.clone()]));
-                }
-                bail!("unsupported --from value (expected http:// URL): {url}");
+        if cfg.source.kind == "ipns" || cfg.source.kind == "ipfs" {
+            let kind = cfg.source.kind.as_str();
+            let id = if kind == "ipns" {
+                cfg.source.ipns.as_deref()
+            } else {
+                cfg.source.ipfs.as_deref()
             }
-        }
-
-        if cfg.source.kind == "ipns" {
-            let name = cfg
-                .source
-                .ipns
-                .as_deref()
-                .filter(|n| !n.trim().is_empty())
-                .ok_or_else(|| anyhow!("ipns source requires an IPNS name"))?;
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| anyhow!("{kind} source requires an id"))?;
             let gateways =
                 super::config::parse_gateways(cfg.source.ipns_gateway.as_deref().unwrap_or(""));
             if gateways.is_empty() {
-                bail!("no IPNS gateways configured");
+                bail!("no IPFS/IPNS gateways configured");
             }
             let bases = gateways
                 .into_iter()
-                .map(|b| format!("{b}/ipns/{name}"))
+                .map(|b| format!("{b}/{kind}/{id}"))
                 .collect();
             return Ok(Source::Http(bases));
+        }
+
+        if let Some(url) = &cfg.source.url {
+            if url.starts_with("http://") || url.starts_with("https://") {
+                return Ok(Source::Http(vec![url.clone()]));
+            }
+            if url.starts_with("ipfs://") || url.starts_with("ipns://") {
+                bail!("gateway source requires [source].kind = \"ipfs\"/\"ipns\"");
+            }
+            bail!("unsupported --from value (expected http:// URL): {url}");
         }
 
         let root = match &cfg.source.root {
@@ -110,14 +107,34 @@ impl Source {
         name: &str,
         file: &str,
     ) -> Result<Option<Vec<u8>>> {
+        let validate = |bytes: &[u8]| -> bool {
+            if file.ends_with(".toml") {
+                std::str::from_utf8(bytes)
+                    .ok()
+                    .and_then(|s| toml::from_str::<toml::Value>(s).ok())
+                    .is_some()
+            } else if file.ends_with(".json") {
+                serde_json::from_slice::<serde_json::Value>(bytes).is_ok()
+            } else if file.ends_with(".md") || file.ends_with(".txt") {
+                !bytes.is_empty() && std::str::from_utf8(bytes).is_ok()
+            } else {
+                !bytes.is_empty()
+            }
+        };
         if let Some(base) = self.local_root() {
             let catalog_base = cfg
                 .catalog_dir
                 .clone()
                 .unwrap_or_else(|| base.join("catalog"));
-            return self.read_under(&catalog_base, &format!("{name}/{file}"));
+            let rel = format!("{name}/{file}");
+            return match self.read_under(&catalog_base, &rel)? {
+                Some(bytes) if validate(&bytes) => Ok(Some(bytes)),
+                Some(_) => bail!("invalid catalog file {rel}"),
+                None => Ok(None),
+            };
         }
-        self.read_rel(&format!("catalog/{name}/{file}"))
+        let rel = format!("catalog/{name}/{file}");
+        self.read_rel_validated(&rel, &validate)
     }
 
     /// Директория каталога презентации (только локальный источник).
@@ -160,9 +177,33 @@ impl Source {
         }
     }
 
-    /// Optional per-package file: a 429/5xx must not abort the whole build.
+    fn read_rel_validated(
+        &self,
+        rel: &str,
+        validate: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<Option<Vec<u8>>> {
+        match self {
+            Source::Local(root) => match self.read_under(root, rel)? {
+                Some(bytes) if validate(&bytes) => Ok(Some(bytes)),
+                Some(_) => bail!("invalid response for {rel}"),
+                None => Ok(None),
+            },
+            Source::Http(bases) => get_from_bases_validated(bases, rel, validate),
+        }
+    }
+
+    /// Optional per-package file: a 429/5xx/invalid response must not abort
+    /// the whole build; try the next gateway.
     fn read_optional(&self, rel: &str, warnings: &mut Vec<String>, kind: &str) -> Option<Vec<u8>> {
-        match self.read_rel(rel) {
+        let validate: fn(&[u8]) -> bool = match kind {
+            "spec" => {
+                |b| !b.is_empty() && std::str::from_utf8(b).is_ok_and(|s| !s.trim().is_empty())
+            }
+            "manifest" => |b| serde_json::from_slice::<serde_json::Value>(b).is_ok(),
+            "icon" => |b| !b.is_empty(),
+            _ => |b| !b.is_empty(),
+        };
+        match self.read_rel_validated(rel, &validate) {
             Ok(v) => v,
             Err(e) => {
                 warnings.push(format!("{kind}_unreadable: {rel}: {e:#}"));
@@ -202,26 +243,25 @@ impl Source {
     }
 
     pub fn collect(&self, cfg: &Config) -> Result<CatalogModel> {
-        let (index_bytes, index_root) = match self.read_rel("index.json")? {
-            Some(bytes) => (bytes, false),
-            // IPNS may point directly at the index file (raw CID), not a
-            // directory: fall back to the source root for HTTP gateways.
-            None => match self {
-                Source::Http(bases) => (
-                    get_root_from_bases(bases)?
-                        .context("index.json not found in repository source")?,
-                    true,
-                ),
-                Source::Local(_) => {
-                    anyhow::bail!("index.json not found in repository source")
-                }
-            },
+        let trusted = signature::load_trusted_keys(&cfg.source.trusted_keys)?;
+        let validate_index = |bytes: &[u8]| -> Result<()> {
+            let text = std::str::from_utf8(bytes).context("index.json is not UTF-8")?;
+            signature::verify_remote_index(text, &trusted, cfg.source.allow_unsigned)?;
+            let _: IndexV1 = serde_json::from_str(text).context("parsing index.json")?;
+            Ok(())
+        };
+        let (index_bytes, index_root) = match self {
+            Source::Local(root) => {
+                let path = root.join("index.json");
+                let bytes = std::fs::read(&path)
+                    .with_context(|| format!("reading {}", path.display()))
+                    .context("index.json not found in repository source")?;
+                validate_index(&bytes)?;
+                (bytes, false)
+            }
+            Source::Http(bases) => read_index_from_bases(bases, &validate_index)?,
         };
         let index_text = String::from_utf8(index_bytes).context("index.json is not UTF-8")?;
-
-        let trusted = signature::load_trusted_keys(&cfg.source.trusted_keys)?;
-        signature::verify_remote_index(&index_text, &trusted, cfg.source.allow_unsigned)?;
-
         let index: IndexV1 = serde_json::from_str(&index_text).context("parsing index.json")?;
         let mut warnings: Vec<String> = Vec::new();
         let mut packages: Vec<SitePackage> = Vec::new();
@@ -390,21 +430,54 @@ impl Source {
             return None;
         }
         let rel = format!("packages/{name}/{key}/meta.json");
-        let bytes = match self.read_rel(&rel) {
-            Ok(Some(b)) => b,
-            Ok(None) => {
-                warnings.push(format!("meta_missing: {name}/{key}"));
-                return None;
+        match self {
+            Source::Local(_) => {
+                let bytes = match self.read_rel(&rel) {
+                    Ok(Some(b)) => b,
+                    Ok(None) => {
+                        warnings.push(format!("meta_missing: {name}/{key}"));
+                        return None;
+                    }
+                    Err(e) => {
+                        warnings.push(format!("meta_unreadable: {name}/{key}: {e:#}"));
+                        return None;
+                    }
+                };
+                match serde_json::from_slice::<MetaV1>(&bytes) {
+                    Ok(m) => Some(m),
+                    Err(e) => {
+                        warnings.push(format!("meta_invalid: {name}/{key}: {e}"));
+                        None
+                    }
+                }
             }
-            Err(e) => {
-                warnings.push(format!("meta_unreadable: {name}/{key}: {e:#}"));
-                return None;
-            }
-        };
-        match serde_json::from_slice::<MetaV1>(&bytes) {
-            Ok(m) => Some(m),
-            Err(e) => {
-                warnings.push(format!("meta_invalid: {name}/{key}: {e}"));
+            Source::Http(bases) => {
+                let mut invalid = Vec::new();
+                let mut unreadable = Vec::new();
+                for base in bases {
+                    let url = http::join(base, &rel);
+                    match http::get(&url) {
+                        Ok(Some(bytes)) => match serde_json::from_slice::<MetaV1>(&bytes) {
+                            Ok(m) => return Some(m),
+                            Err(e) => invalid.push(format!("{base}: {e}")),
+                        },
+                        Ok(None) => {}
+                        Err(e) => unreadable.push(format!("{base}: {e:#}")),
+                    }
+                }
+                if !invalid.is_empty() {
+                    warnings.push(format!(
+                        "meta_invalid: {name}/{key}: {}",
+                        invalid.join("; ")
+                    ));
+                } else if !unreadable.is_empty() {
+                    warnings.push(format!(
+                        "meta_unreadable: {name}/{key}: {}",
+                        unreadable.join("; ")
+                    ));
+                } else {
+                    warnings.push(format!("meta_missing: {name}/{key}"));
+                }
                 None
             }
         }
@@ -484,12 +557,53 @@ fn build_version(
     }
 }
 
+fn read_index_from_bases(
+    bases: &[String],
+    validate: &dyn Fn(&[u8]) -> Result<()>,
+) -> Result<(Vec<u8>, bool)> {
+    let mut errors = Vec::new();
+    for base in bases {
+        let root = base.trim_end_matches('/').to_string();
+        for (url, is_root) in [(http::join(base, "index.json"), false), (root, true)] {
+            match http::get(&url) {
+                Ok(Some(bytes)) => match validate(&bytes) {
+                    Ok(()) => return Ok((bytes, is_root)),
+                    Err(e) => errors.push(format!("{url}: invalid response: {e:#}")),
+                },
+                Ok(None) => {}
+                Err(e) => errors.push(format!("{url}: {e:#}")),
+            }
+        }
+    }
+    if errors.is_empty() {
+        bail!("index.json not found in repository source");
+    }
+    bail!(
+        "all gateways failed for repository root:\n  - {}",
+        errors.join("\n  - ")
+    );
+}
+
 fn get_from_bases(bases: &[String], rel: &str) -> Result<Option<Vec<u8>>> {
+    get_from_bases_validated(bases, rel, &|b| !b.is_empty())
+}
+
+fn get_from_bases_validated(
+    bases: &[String],
+    rel: &str,
+    validate: &dyn Fn(&[u8]) -> bool,
+) -> Result<Option<Vec<u8>>> {
     let mut errors = Vec::new();
     let mut saw_missing = false;
     for base in bases {
-        match http::get(&http::join(base, rel)) {
-            Ok(Some(bytes)) => return Ok(Some(bytes)),
+        let url = http::join(base, rel);
+        match http::get(&url) {
+            Ok(Some(bytes)) => {
+                if validate(&bytes) {
+                    return Ok(Some(bytes));
+                }
+                errors.push(format!("{base}: invalid response for {rel}"));
+            }
             Ok(None) => saw_missing = true,
             Err(e) => errors.push(format!("{base}: {e:#}")),
         }
@@ -499,26 +613,6 @@ fn get_from_bases(bases: &[String], rel: &str) -> Result<Option<Vec<u8>>> {
     } else {
         bail!(
             "all gateways failed for {rel}:\n  - {}",
-            errors.join("\n  - ")
-        )
-    }
-}
-
-fn get_root_from_bases(bases: &[String]) -> Result<Option<Vec<u8>>> {
-    let mut errors = Vec::new();
-    let mut saw_missing = false;
-    for base in bases {
-        match http::get(base.trim_end_matches('/')) {
-            Ok(Some(bytes)) => return Ok(Some(bytes)),
-            Ok(None) => saw_missing = true,
-            Err(e) => errors.push(format!("{base}: {e:#}")),
-        }
-    }
-    if saw_missing || errors.is_empty() {
-        Ok(None)
-    } else {
-        bail!(
-            "all gateways failed for repository root:\n  - {}",
             errors.join("\n  - ")
         )
     }
