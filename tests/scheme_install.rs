@@ -179,6 +179,186 @@ fn spawn_repo_server(root: PathBuf) -> (String, Arc<AtomicBool>, std::thread::Jo
 }
 
 #[test]
+fn scheme_install_cid_uses_client_gateway_env() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    let name = "ipns-app";
+    let version = "2.6.7";
+    let key = "2.6.7-1";
+    let cid = "bafkreirepoapp";
+    let spec = spec_text(name, version);
+    let sif = b"ipns repo sif bytes".to_vec();
+    let sif_sha = sha256_hex(&sif);
+    let spec_sha = sha256_hex(spec.as_bytes());
+
+    let pkg_dir = repo.join("packages").join(name).join(key);
+    fs::create_dir_all(&pkg_dir).unwrap();
+    fs::write(pkg_dir.join("spec.appspec"), &spec).unwrap();
+    fs::write(
+        repo.join("index.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schema": 1,
+            "repo": "test/ipns-repo",
+            "updated": "2026-12-01T00:00:00Z",
+            "generator": "test",
+            "signature": "",
+            "packages": {
+                "ipns-app": {
+                    "versions": {
+                        "2.6.7-1": {
+                            "kind": "sif",
+                            "epoch": 0,
+                            "version": version,
+                            "release": "1",
+                            "arch": "amd64",
+                            "sif_sha256": sif_sha,
+                            "sif_size": sif.len(),
+                            "spec_sha256": spec_sha,
+                            "spec_size": spec.len(),
+                            "built_at": "2026-12-01T00:00:00Z",
+                            "generator": "test",
+                            "ipfs_cid": cid
+                        }
+                    }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let root = repo.clone();
+    let sif_for_server = sif.clone();
+    let server = std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            if flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).is_err() || h.trim().is_empty() {
+                    break;
+                }
+            }
+            let raw = line.split_whitespace().nth(1).unwrap_or("/");
+            let rel = raw.split('?').next().unwrap_or(raw).trim_start_matches('/');
+            let bytes = if let Some(rest) = rel.strip_prefix("ipns/k51test/") {
+                fs::read(root.join(rest)).ok()
+            } else if rel == format!("ipfs/{cid}") {
+                Some(sif_for_server.clone())
+            } else {
+                None
+            };
+            match bytes {
+                Some(bytes) => {
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bytes.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.write_all(&bytes);
+                }
+                None => {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
+            }
+        }
+    });
+
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let data = tmp.path().join("data");
+    fs::create_dir_all(&data).unwrap();
+    let labels_path = tmp.path().join("labels.json");
+    fs::write(
+        &labels_path,
+        serde_json::to_vec(&labels_for(name, version, &spec)).unwrap(),
+    )
+    .unwrap();
+    let marker = tmp.path().join("apptainer.marker");
+    fake_apptainer(&bin, &labels_path, &marker);
+
+    let gateway = format!("http://127.0.0.1:{port}");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let sink = tmp.path().join("sink");
+    appspec()
+        .env("PATH", &path)
+        .env("HOME", tmp.path())
+        .env("APPSPEC_REPO", &sink)
+        .env("APPSPEC_IPNS_GATEWAY", &gateway)
+        .env_remove("APPSPEC_IPFS_GATEWAY")
+        .env("APPSPEC_IPFS", "/nonexistent-ipfs-cli")
+        .env("XDG_DATA_HOME", data.join("share"))
+        .env("XDG_BIN_HOME", data.join("bin"))
+        .env("XDG_CACHE_HOME", data.join("cache"))
+        .env("APPSPEC_APPTAINER", bin.join("apptainer"))
+        .env("APPSPEC_NO_ICON_FALLBACK", "1")
+        .args(["run", "appspec://bafkreirepoapp?=install"])
+        .assert()
+        .success();
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+    server.join().unwrap();
+
+    assert!(data.join("share/apptainer/ipns-app.sif").is_file());
+    assert!(data.join("bin/ipns-app").is_file());
+    let marker_text = fs::read_to_string(&marker).expect("installed package must be launched");
+    assert!(marker_text.contains("exec"), "marker: {marker_text}");
+}
+
+#[test]
+fn scheme_install_cid_without_client_settings_explains_setup() {
+    let tmp = TempDir::new().unwrap();
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let data = tmp.path().join("data");
+    fs::create_dir_all(&data).unwrap();
+    let sink = tmp.path().join("sink");
+    let out = appspec()
+        .env("HOME", tmp.path())
+        .env("APPSPEC_REPO", &sink)
+        .env(
+            "APPSPEC_REPO_CLIENT_CONFIG",
+            tmp.path().join("missing-repos.toml"),
+        )
+        .env_remove("APPSPEC_IPNS_GATEWAY")
+        .env_remove("APPSPEC_IPFS_GATEWAY")
+        .env("APPSPEC_IPFS", "/nonexistent-ipfs-cli")
+        .env("XDG_DATA_HOME", data.join("share"))
+        .env("XDG_BIN_HOME", data.join("bin"))
+        .env("XDG_CACHE_HOME", data.join("cache"))
+        .args(["run", "appspec://bafkreitestwarn?=install"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("CID"), "stderr: {stderr}");
+    assert!(stderr.contains("IPFS"), "stderr: {stderr}");
+    assert!(stderr.contains("gateway"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("APPSPEC_IPNS_GATEWAY"),
+        "hint must tell how to configure a gateway: {stderr}"
+    );
+}
+
+#[test]
 fn scheme_install_repo_pulls_installs_and_runs() {
     let tmp = TempDir::new().unwrap();
     let repo = tmp.path().join("repo");
@@ -244,7 +424,8 @@ fn scheme_install_repo_pulls_installs_and_runs() {
                             "spec_sha256": spec_sha,
                             "spec_size": spec.len(),
                             "built_at": "2026-12-01T00:00:00Z",
-                            "generator": "test"
+                            "generator": "test",
+                            "ipfs_cid": "bafkreirepoapp"
                         }
                     }
                 }
@@ -269,12 +450,14 @@ fn scheme_install_repo_pulls_installs_and_runs() {
     let marker = tmp.path().join("apptainer.marker");
     fake_apptainer(&bin, &labels_path, &marker);
 
-    let uri = format!(
-        "appspec://bafkreirepoapp?=install&repo={}&name={}&version={}",
-        url.replace(':', "%3A").replace('/', "%2F"),
-        name,
-        key
-    );
+    let client_cfg = tmp.path().join("repos.toml");
+    fs::write(
+        &client_cfg,
+        format!(
+            "schema = 1\ndefault = \"test\"\n\n[[repos]]\nname = \"test\"\nsource = {{ url = \"{url}\" }}\n"
+        ),
+    )
+    .unwrap();
     let path = format!(
         "{}:{}",
         bin.display(),
@@ -285,12 +468,16 @@ fn scheme_install_repo_pulls_installs_and_runs() {
         .env("PATH", &path)
         .env("HOME", tmp.path())
         .env("APPSPEC_REPO", &sink)
+        .env("APPSPEC_REPO_CLIENT_CONFIG", &client_cfg)
+        .env_remove("APPSPEC_IPNS_GATEWAY")
+        .env_remove("APPSPEC_IPFS_GATEWAY")
+        .env("APPSPEC_IPFS", "/nonexistent-ipfs-cli")
         .env("XDG_DATA_HOME", data.join("share"))
         .env("XDG_BIN_HOME", data.join("bin"))
         .env("XDG_CACHE_HOME", data.join("cache"))
         .env("APPSPEC_APPTAINER", bin.join("apptainer"))
         .env("APPSPEC_NO_ICON_FALLBACK", "1")
-        .args(["run", &uri])
+        .args(["run", "appspec://bafkreirepoapp?=install"])
         .assert()
         .success();
 

@@ -229,10 +229,12 @@ appspec site check --config ./site/site.toml --out ./site/public
 Storefront also generates RSS/Atom feeds (`--no-feeds` to disable).
 `appspec scheme install` registers the `appspec://CID` handler used by the
 site’s “Start” and “Install” buttons. Start links to `appspec://CID` and runs
-the package directly; Install links to `appspec://CID?=install` (with
-repository/package/version context for network sources), pulls the artifacts
-from the repository, installs the package for the current user and launches
-it. Past versions in the version history have both actions too.
+the package directly; Install links to `appspec://CID?=install`. The URI
+contains only CID and action; the client resolves it using its own repository
+sources and IPFS/gateway settings, installs the package for the current user
+and launches it (warning with setup hints if no local IPFS/gateways/sources
+can resolve the CID). Past versions in the version history have both actions
+too.
 
 GitHub Pages is deployed by the `pages-build`/`pages` jobs in `ci.yml`.
 Set the environment variable `APPSPEC_SITE_SOURCE` (path, `http(s)://` or

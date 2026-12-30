@@ -1602,20 +1602,38 @@ fn resolve_package_target(
         }
     }
     let sources = resolve_run_sources(from, profile)?;
+    let mut source_errors: Vec<String> = Vec::new();
     for src in &sources {
-        if let Ok(text) = crate::repo::commands::read_index_text_from(src) {
-            if let Ok(idx) = serde_json::from_str::<crate::repo::meta::IndexV1>(&text) {
-                if let Ok((k, v)) = crate::repo::run_package::pick_version(&idx, name, ver_spec) {
-                    let better = match &resolved {
-                        Some((_, cur, _)) => v.sort_key() > cur.sort_key(),
-                        None => true,
-                    };
-                    if better {
-                        resolved = Some((k.clone(), v.clone(), src.clone()));
-                    }
-                }
+        let text = match crate::repo::commands::read_index_text_from(src) {
+            Ok(text) => text,
+            Err(e) => {
+                source_errors.push(format!("{src}: {e:#}"));
+                continue;
+            }
+        };
+        let idx: crate::repo::meta::IndexV1 = match serde_json::from_str(&text) {
+            Ok(idx) => idx,
+            Err(e) => {
+                source_errors.push(format!("{src}: parsing index.json: {e:#}"));
+                continue;
+            }
+        };
+        if let Ok((k, v)) = crate::repo::run_package::pick_version(&idx, name, ver_spec) {
+            let better = match &resolved {
+                Some((_, cur, _)) => v.sort_key() > cur.sort_key(),
+                None => true,
+            };
+            if better {
+                resolved = Some((k.clone(), v.clone(), src.clone()));
             }
         }
+    }
+    if resolved.is_none() && !source_errors.is_empty() {
+        bail!(
+            "package `{}` not found; failed to read source(s):\n  - {}",
+            name,
+            source_errors.join("\n  - ")
+        );
     }
     Ok(resolved)
 }
@@ -2413,29 +2431,6 @@ enum AppspecUriAction {
 struct AppspecUri {
     cid: String,
     action: AppspecUriAction,
-    repo: Option<String>,
-    package: Option<String>,
-    version: Option<String>,
-}
-
-impl AppspecUri {
-    fn package_target(&self) -> Result<Option<String>> {
-        let Some(name) = &self.package else {
-            if self.repo.is_some() {
-                bail!("appspec://: параметр repo требует name");
-            }
-            if self.version.is_some() {
-                bail!("appspec://: параметр version требует name");
-            }
-            return Ok(None);
-        };
-        let target = match &self.version {
-            Some(version) => format!("{name}:{version}"),
-            None => name.clone(),
-        };
-        crate::repo::run_package::parse_package_ref(&target)?;
-        Ok(Some(target))
-    }
 }
 
 fn uri_percent_decode(raw: &str) -> Result<String> {
@@ -2473,24 +2468,6 @@ fn uri_hex(b: u8) -> Option<u8> {
     }
 }
 
-fn validate_uri_repo(repo: &str) -> Result<()> {
-    if repo.is_empty() || repo.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        bail!("appspec://: недопустимый источник репозитория `{repo}`");
-    }
-    let lower = repo.to_ascii_lowercase();
-    if !(lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("ipns://")
-        || lower.starts_with("ipfs://"))
-    {
-        bail!(
-            "appspec://: неподдерживаемый источник репозитория `{repo}` \
-             (ожидается http://, https://, ipns:// или ipfs://)"
-        );
-    }
-    Ok(())
-}
-
 fn parse_appspec_uri(raw: &str) -> Result<AppspecUri> {
     let raw = raw.split('#').next().unwrap_or(raw);
     let (host, query) = raw.split_once('?').unwrap_or((raw, ""));
@@ -2504,9 +2481,6 @@ fn parse_appspec_uri(raw: &str) -> Result<AppspecUri> {
     crate::repo::ipfs::validate_cid(cid)?;
 
     let mut action: Option<String> = None;
-    let mut repo = None;
-    let mut package = None;
-    let mut version = None;
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (key_raw, value_raw) = pair.split_once('=').unwrap_or((pair, ""));
         let key = uri_percent_decode(key_raw)?;
@@ -2530,13 +2504,9 @@ fn parse_appspec_uri(raw: &str) -> Result<AppspecUri> {
             } else if action.is_none() {
                 action = Some("run".to_string());
             }
-        } else if matches!(key_lower.as_str(), "repo" | "from" | "source") {
-            repo = Some(value_trim.to_string());
-        } else if matches!(key_lower.as_str(), "name" | "package" | "pkg") {
-            package = Some(value_trim.to_string());
-        } else if matches!(key_lower.as_str(), "version" | "ver" | "release") {
-            version = Some(value_trim.to_string());
         }
+        // Any other query parameters are ignored: URI carries only CID and
+        // action; client repository/gateway settings come from its config.
     }
 
     let action = match action
@@ -2551,42 +2521,17 @@ fn parse_appspec_uri(raw: &str) -> Result<AppspecUri> {
         Some(other) => bail!("appspec://: неизвестное действие `{other}`"),
     };
 
-    if let Some(repo) = &repo {
-        validate_uri_repo(repo)?;
-    }
-    if let Some(package) = &package {
-        if package.is_empty() {
-            bail!("appspec://: пустое имя пакета");
-        }
-    }
-    if let Some(version) = &version {
-        if version.is_empty() {
-            bail!("appspec://: пустая версия пакета");
-        }
-    }
-
-    let uri = AppspecUri {
+    Ok(AppspecUri {
         cid: cid.to_string(),
         action,
-        repo,
-        package,
-        version,
-    };
-    let _ = uri.package_target()?;
-    Ok(uri)
+    })
 }
 
 fn cmd_run_appspec_uri(uri: &str, dry_run: bool, app_args: &[String]) -> Result<()> {
     let uri = parse_appspec_uri(uri)?;
     match uri.action {
         AppspecUriAction::Run => run_appspec_cid(&uri.cid, dry_run, app_args),
-        AppspecUriAction::Install => {
-            if let Some(target) = uri.package_target()? {
-                install_appspec_from_repo(&uri, &target, dry_run, app_args)
-            } else {
-                install_appspec_from_cid(&uri.cid, dry_run, app_args)
-            }
-        }
+        AppspecUriAction::Install => install_appspec_from_cid(&uri.cid, dry_run, app_args),
     }
 }
 
@@ -2604,9 +2549,19 @@ fn fetch_appspec_cid(cid: &str) -> Result<(PathBuf, PathBuf)> {
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let fetched = dir.join(format!("{cid}.sif"));
     if !fetched.is_file() {
+        if !cid_client_transport_available() {
+            bail!("{}", cid_setup_hint(cid));
+        }
         log(format!("appspec://: fetching {} via IPFS", cid));
-        let backend = crate::repo::ipfs::backend_from_env();
-        backend.cat_to_file(cid, &fetched)?;
+        let bytes = crate::repo::ipfs::cat_or_gateway(cid).map_err(|e| {
+            anyhow!(
+                "appspec://{}: не удалось получить артефакт по CID через локальный IPFS/gateway: {:#}\n\
+                 Проверьте локальный IPFS daemon или настройте APPSPEC_IPNS_GATEWAY.",
+                cid,
+                e
+            )
+        })?;
+        fs::write(&fetched, bytes).with_context(|| format!("writing {}", fetched.display()))?;
     }
 
     let spec_text = spec_text_from_sif(&fetched)?;
@@ -2666,14 +2621,145 @@ fn launch_installed(name: &str, dry_run: bool, app_args: &[String]) -> Result<()
     Ok(())
 }
 
-fn install_appspec_from_cid(cid: &str, dry_run: bool, app_args: &[String]) -> Result<()> {
-    let (spec_path, _sif) = fetch_appspec_cid(cid)?;
-    let opts = crate::install::InstallOpts {
+fn user_install_opts() -> crate::install::InstallOpts {
+    crate::install::InstallOpts {
         scope: crate::install::Scope::User,
         with_desktop: true,
         with_ipfs: false,
+    }
+}
+
+fn cid_client_transport_available() -> bool {
+    let backend = crate::repo::ipfs::backend_from_env();
+    backend.is_available() || !crate::repo::ipfs::gateways().is_empty()
+}
+
+fn cid_setup_hint(cid: &str) -> String {
+    format!(
+        "appspec://{cid}: не удалось найти пакет по CID: локальный IPFS недоступен \
+         и у клиента не настроены IPFS/IPNS gateway'и.\n\
+         Настройте одно из:\n\
+         - локальный IPFS: `ipfs` в PATH или APPSPEC_IPFS=/path/to/ipfs;\n\
+         - HTTP gateway: APPSPEC_IPNS_GATEWAY=https://ipfs.io (или список через запятую);\n\
+         - IPFS/IPNS источник репозитория в repos.toml / APPSPEC_REPO."
+    )
+}
+
+fn find_cid_in_index(index: &crate::repo::meta::IndexV1, cid: &str) -> Option<(String, String)> {
+    for (name, pkg) in &index.packages {
+        for (key, v) in &pkg.versions {
+            if v.ipfs_cid.as_deref() == Some(cid) {
+                return Some((name.clone(), key.clone()));
+            }
+        }
+    }
+    None
+}
+
+fn configured_cid_sources() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |s: String| {
+        if !s.is_empty() && !out.contains(&s) {
+            out.push(s);
+        }
     };
-    let manifest = crate::install::install(&spec_path, opts)?;
+    if let Ok(sources) = resolve_run_sources(None, None) {
+        for s in sources {
+            push(s);
+        }
+    }
+    if let Ok((_, cc)) = crate::repo::config::find_client_config(None) {
+        for profile in &cc.repos {
+            if let Ok(sources) = crate::repo::commands::profile_sources(profile) {
+                for s in sources {
+                    push(s);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn install_appspec_from_cid(cid: &str, dry_run: bool, app_args: &[String]) -> Result<()> {
+    let local_root = open_local_repo_for_run(None)?;
+    let mut candidates: Vec<(String, Option<String>)> = Vec::new();
+    if local_root.index_path().is_file() {
+        if let Ok(text) = fs::read_to_string(local_root.index_path()) {
+            if let Ok(index) = serde_json::from_str::<crate::repo::meta::IndexV1>(&text) {
+                if let Some((name, key)) = find_cid_in_index(&index, cid) {
+                    candidates.push((format!("{name}:{key}"), None));
+                }
+            }
+        }
+    }
+
+    let mut source_errors: Vec<String> = Vec::new();
+    for src in configured_cid_sources() {
+        let text = match crate::repo::commands::read_index_text_from(&src) {
+            Ok(text) => text,
+            Err(e) => {
+                source_errors.push(format!("{src}: {e:#}"));
+                continue;
+            }
+        };
+        let index: crate::repo::meta::IndexV1 = match serde_json::from_str(&text) {
+            Ok(index) => index,
+            Err(e) => {
+                source_errors.push(format!("{src}: parsing index.json: {e:#}"));
+                continue;
+            }
+        };
+        if let Some((name, key)) = find_cid_in_index(&index, cid) {
+            candidates.push((format!("{name}:{key}"), Some(src)));
+        }
+    }
+
+    let mut install_errors: Vec<String> = Vec::new();
+    for (target, origin) in &candidates {
+        let origin_desc = origin.as_deref().unwrap_or("локальный репозиторий");
+        log(format!(
+            "appspec://: found {} for CID {} ({})",
+            target, cid, origin_desc
+        ));
+        match install_package(
+            target,
+            user_install_opts(),
+            origin.as_deref(),
+            None,
+            None,
+            &[],
+            false,
+            crate::repo::share::ShareConsent::Ask,
+        ) {
+            Ok(_) => {
+                let (name, _) = crate::repo::run_package::parse_package_ref(target)?;
+                return launch_installed(&name, dry_run, app_args);
+            }
+            Err(e) => {
+                log(format!(
+                    "warning: не удалось установить {} из {}: {:#}",
+                    target, origin_desc, e
+                ));
+                install_errors.push(format!("{target} ({origin_desc}): {e:#}"));
+            }
+        }
+    }
+
+    if !cid_client_transport_available() {
+        let mut msg = cid_setup_hint(cid);
+        if !install_errors.is_empty() {
+            msg.push_str("\nОшибки установки из настроенных источников:\n  - ");
+            msg.push_str(&install_errors.join("\n  - "));
+        }
+        if !source_errors.is_empty() {
+            msg.push_str("\nОшибки чтения источников:\n  - ");
+            msg.push_str(&source_errors.join("\n  - "));
+        }
+        bail!("{msg}");
+    }
+
+    let (spec_path, _sif) = fetch_appspec_cid(cid)?;
+    let manifest = crate::install::install(&spec_path, user_install_opts())?;
     write_install_registry(
         crate::install::Scope::User,
         &manifest.name,
@@ -2686,33 +2772,6 @@ fn install_appspec_from_cid(cid: &str, dry_run: bool, app_args: &[String]) -> Re
         manifest.name, manifest.scope
     ));
     launch_installed(&manifest.name, dry_run, app_args)
-}
-
-fn install_appspec_from_repo(
-    uri: &AppspecUri,
-    target: &str,
-    dry_run: bool,
-    app_args: &[String],
-) -> Result<()> {
-    let (name, _) = crate::repo::run_package::parse_package_ref(target)?;
-    let origin = uri.repo.as_deref().unwrap_or("<default sources>");
-    log(format!("appspec://: installing {} from {}", target, origin));
-    let opts = crate::install::InstallOpts {
-        scope: crate::install::Scope::User,
-        with_desktop: true,
-        with_ipfs: false,
-    };
-    install_package(
-        target,
-        opts,
-        uri.repo.as_deref(),
-        None,
-        None,
-        &[],
-        false,
-        crate::repo::share::ShareConsent::Ask,
-    )?;
-    launch_installed(&name, dry_run, app_args)
 }
 
 fn find_in_path(name: &str) -> Option<PathBuf> {
@@ -2879,30 +2938,32 @@ mod uri_tests {
     use super::{parse_appspec_uri, AppspecUriAction};
 
     #[test]
-    fn parses_install_shorthand_and_repo_context() {
+    fn parses_install_shorthand() {
         let uri = parse_appspec_uri("bafkreitest?=install").unwrap();
         assert_eq!(uri.action, AppspecUriAction::Install);
-        assert!(uri.package_target().unwrap().is_none());
+        assert!(!uri.cid.contains('?'));
 
-        let uri = parse_appspec_uri(
-            "bafkreitest?action=install&repo=ipns%3A%2F%2Fk51test&name=foo&version=1.0-1",
-        )
-        .unwrap();
+        let uri = parse_appspec_uri("bafkreitest?action=install").unwrap();
         assert_eq!(uri.action, AppspecUriAction::Install);
-        assert_eq!(uri.repo.as_deref(), Some("ipns://k51test"));
-        assert_eq!(uri.package_target().unwrap().as_deref(), Some("foo:1.0-1"));
 
         let flag = parse_appspec_uri("bafkreitest?install").unwrap();
         assert_eq!(flag.action, AppspecUriAction::Install);
+
+        // Extra legacy query parameters are ignored: settings come from the
+        // client, not from the URI.
+        let legacy = parse_appspec_uri(
+            "bafkreitest?=install&repo=ipns%3A%2F%2Fk51test&name=foo&version=1.0-1&gateway=https%3A%2F%2Fexample",
+        )
+        .unwrap();
+        assert_eq!(legacy.action, AppspecUriAction::Install);
+        assert_eq!(legacy.cid, "bafkreitest");
     }
 
     #[test]
-    fn default_action_is_run_and_repo_is_restricted() {
+    fn default_action_is_run_and_unknown_action_fails() {
         let uri = parse_appspec_uri("bafkreitest").unwrap();
         assert_eq!(uri.action, AppspecUriAction::Run);
         assert!(parse_appspec_uri("bafkreitest?=start").is_ok());
-        assert!(parse_appspec_uri("bafkreitest?=install&repo=file%3A%2F%2F%2Ftmp").is_err());
-        assert!(parse_appspec_uri("bafkreitest?=install&name=../evil").is_err());
         assert!(parse_appspec_uri("bafkreitest?=bogus").is_err());
     }
 }

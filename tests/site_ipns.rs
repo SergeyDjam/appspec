@@ -139,9 +139,15 @@ fn ipns_gateway_builds_and_wires_runtime() {
     );
     assert!(index.contains("appspec://bafkrei-foo-110"));
     assert!(
-        index.contains("appspec://bafkrei-foo-110?=install&amp;repo=ipns%3A%2F%2Fk51test"),
-        "network install link must carry the IPNS repository source"
+        index.contains("appspec://bafkrei-foo-110?=install"),
+        "install link must carry only CID and action"
     );
+    assert!(
+        !index.contains("repo=") && !index.contains("gateway="),
+        "scheme links must not leak site repository/gateway settings:\n{index}"
+    );
+    assert!(!index.contains("data-runtime-gateway"));
+    assert!(!index.contains("data-runtime-repo"));
 
     assert_eq!(code2, 0, "file-target IPNS must build via the root URL");
     assert!(out2.join("data/catalog.json").is_file());

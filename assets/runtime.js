@@ -60,20 +60,7 @@
   const startLabel = ds.runtimeStartLabel || "Start";
   const installLabel = ds.runtimeInstallLabel || "Install";
   const startHref = (cid) => "appspec://" + cid;
-  const installHref = (cid, name, version) => {
-    let href = "appspec://" + cid + "?=install";
-    const repo = ds.runtimeRepo || "";
-    if (repo && name && version) {
-      href +=
-        "&repo=" +
-        encodeURIComponent(repo) +
-        "&name=" +
-        encodeURIComponent(name) +
-        "&version=" +
-        encodeURIComponent(version);
-    }
-    return href;
-  };
+  const installHref = (cid) => "appspec://" + cid + "?=install";
   const setSchemeAction = (el, href) => {
     if (!el) return;
     if (href) {
@@ -306,7 +293,7 @@
     );
     setSchemeAction(
       card.querySelector('[data-field="install"]'),
-      cid ? installHref(cid, p.name, p.latestKey || p.version) : "",
+      cid ? installHref(cid) : "",
     );
   }
 
@@ -353,7 +340,7 @@
       actions.appendChild(start);
       const install = document.createElement("a");
       install.className = "btn-small";
-      install.href = installHref(cid, pkg.name, v.key);
+      install.href = installHref(cid);
       install.textContent = installLabel;
       actions.appendChild(install);
     }
@@ -406,7 +393,7 @@
     );
     setSchemeAction(
       document.querySelector('[data-field="install"]'),
-      cid ? installHref(cid, p.name, v.key) : "",
+      cid ? installHref(cid) : "",
     );
     const ipfs = document.querySelector('[data-field="ipfs"]');
     if (ipfs) {

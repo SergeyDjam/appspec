@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.49] - 2026-12-30
+
+### Fixed
+
+- **Scheme links carry only CID and action.** Storefront Start/Install links
+  no longer embed the site's repository or gateway settings:
+  `appspec://<cid>` and `appspec://<cid>?=install`. The client resolves the
+  package/CID with **its own** settings: local repository cache, configured
+  `repos.toml`/`APPSPEC_REPO` repository sources (including IPFS/IPNS/HTTP),
+  local IPFS backend and `APPSPEC_IPNS_GATEWAY`/`APPSPEC_IPFS_GATEWAY`.
+  Extra legacy query parameters are ignored.
+- **Install by CID with client settings and clear setup diagnostics.**
+  `appspec://<cid>?=install` first looks for the CID in the local repository
+  and configured repository sources (pulls/installs the matching version),
+  otherwise downloads the SIF by CID through the client's IPFS
+  backend/gateways, installs and launches it. If no local IPFS and no
+  configured gateways are available and no configured source contains the
+  CID, the error explains that the package cannot be found by CID and lists
+  the settings to configure.
+- **Clear diagnostics when repository sources are unreachable.** If a remote
+  source fails to resolve/read (e.g. IPNS resolution or gateway error), the
+  command now reports the underlying source error instead of a misleading
+  “package not found”.
+- **CID Start/Install fetch through client gateways.** `appspec://<cid>` now
+  tries `ipfs cat` and then the client's ordered HTTP gateways, so
+  Start/Install-by-CID work even when the local IPFS CLI is unavailable.
+
 ## [0.6.48] - 2026-12-27
 
 ### Added
