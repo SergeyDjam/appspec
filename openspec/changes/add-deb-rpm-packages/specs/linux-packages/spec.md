@@ -1,19 +1,27 @@
 # Linux release packages (deb/rpm)
 
-## Requirement: PKG-1 — Manual package workflow
+## Requirement: PKG-1 — Release and manual package workflows
 
-The repository MUST provide `.github/workflows/appspec-packages.yml` triggered
-by `workflow_dispatch` with optional `ref` and `version` inputs. The workflow
-MUST be independent of `ci.yml` and MUST NOT change its release pipeline.
+The release CI (`ci.yml`) MUST build `.deb` and `.rpm` packages in the x86_64
+`build-musl` job and attach them to the GitHub Release along with the existing
+artifacts. A separate manual workflow `.github/workflows/appspec-packages.yml`
+(`workflow_dispatch`, optional `ref` and `version` inputs) MUST also build the
+packages on demand.
 
-### Scenario: default version
+### Scenario: release publishes packages
+- **GIVEN** a tag `v<version>` pushed to the repository
+- **WHEN** `ci.yml` completes
+- **THEN** the GitHub Release contains `appspec_<version>_amd64.deb` and
+  `appspec-<version>-1.el7.x86_64.rpm` in addition to the tarballs.
+
+### Scenario: default version in manual workflow
 - **GIVEN** no `version` input
-- **WHEN** the workflow runs
+- **WHEN** the manual workflow runs
 - **THEN** it uses the `version` from the root `Cargo.toml`.
 
 ### Scenario: manual version override
 - **GIVEN** `version` input is set
-- **WHEN** the workflow runs
+- **WHEN** the manual workflow runs
 - **THEN** package filenames and metadata use that version.
 
 ## Requirement: PKG-2 — Static musl binaries
@@ -60,15 +68,22 @@ The workflow MUST build `appspec-<version>-1.el7.x86_64.rpm` inside
 - **THEN** `/usr/bin/appspec`, `/usr/bin/appspec-mcp`, docs and license are
   present and `appspec --version`/`appspec-mcp --help` exit successfully.
 
-## Requirement: PKG-5 — Checksums and artifact
+## Requirement: PKG-5 — Checksums and artifacts
 
-The workflow MUST produce per-file `.sha256` files and verify a combined
-`SHA256SUMS-<version>.txt`, then upload ONE artifact
-`appspec-packages-<version>` containing both packages, their `.sha256` files
-and the combined checksum file.
+Release CI MUST upload the packages with their `.sha256` files and include
+those checksums in the release `SHA256SUMS`. The manual workflow MUST produce
+per-file `.sha256` files, verify a combined `SHA256SUMS-<version>.txt`, and
+upload ONE artifact `appspec-packages-<version>` containing both packages,
+their `.sha256` files and the combined checksum file.
 
-### Scenario: artifact contents
-- **GIVEN** a successful workflow run
+### Scenario: release checksums
+- **GIVEN** a successful release CI run
+- **WHEN** `release` collects checksums
+- **THEN** `SHA256SUMS` contains entries for the `.deb` and `.rpm` and
+  `sha256sum -c SHA256SUMS` passes.
+
+### Scenario: manual artifact contents
+- **GIVEN** a successful manual workflow run
 - **WHEN** the `appspec-packages-<version>` artifact is downloaded
 - **THEN** it contains the `.deb`, `.rpm`, both `.sha256` files and
   `SHA256SUMS-<version>.txt`, and `sha256sum -c` passes.
