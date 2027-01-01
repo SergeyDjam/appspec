@@ -149,6 +149,30 @@ apptainer build --help и ищется подстрока --startscript.
 дефолтный startscript, который не всегда умеет exec переданной
 команды.
 
+## Сборка релизного SIF самого appspec
+
+Для проверки и ручной сборки SIF-артефакта `appspec-<version>.sif` в
+репозитории есть `appspec.appspec` и шаблон
+`templates/Dockerfile.appspec.j2`. Workflow
+`.github/workflows/appspec-sif.yml` запускается вручную
+(`workflow_dispatch`) и не входит в стабильный `ci.yml`:
+
+1. устанавливает rootless `buildah` и `apptainer`, настраивает
+   user namespaces/subuid/storage;
+2. собирает bootstrap-бинарь `appspec` и вызывает
+   `APPSPEC_ENGINE=buildah BUILDAH_ISOLATION=chroot appspec build appspec.appspec`;
+3. buildah собирает статический musl-бинарь в `rust:alpine` и экспортирует
+   OCI-архив, apptainer упаковывает его в `appspec-<version>.sif`
+   (scratch-rootfs: бинарник, CA-сертификаты, busybox, startscript);
+4. проверяет `apptainer inspect --labels` и запуск
+   `appspec --version` внутри SIF, публикует файл и `.sha256` как artifact.
+
+Локально (при установленных rootless buildah/apptainer):
+
+~~~
+APPSPEC_ENGINE=buildah BUILDAH_ISOLATION=chroot appspec build --force appspec.appspec
+~~~
+
 ## Что происходит по шагам
 
 Один вызов appspec build выполняет:

@@ -1,0 +1,143 @@
+name: appspec-sif
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref/tag to build (default: current workflow ref)"
+        required: false
+        type: string
+      version:
+        description: "Optional version override (default: Cargo.toml version)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appspec-sif-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-sif:
+    name: build appspec SIF
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -eu
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+          fi
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "appspec SIF version: $VERSION"
+
+      - name: Install rootless buildah and apptainer
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            buildah \
+            apptainer \
+            uidmap \
+            fuse-overlayfs \
+            squashfs-tools \
+            slirp4netns \
+            ca-certificates \
+            curl
+
+          # Rootless user namespaces + subuid/subgid for buildah.
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 2>/dev/null || true
+          sudo sysctl -w user.max_user_namespaces=28633 2>/dev/null || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 2>/dev/null || true
+          USER_NAME="$(id -un)"
+          sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER_NAME" || true
+          grep -q "^${USER_NAME}:" /etc/subuid || \
+            echo "${USER_NAME}:100000:65535" | sudo tee -a /etc/subuid >/dev/null
+          grep -q "^${USER_NAME}:" /etc/subgid || \
+            echo "${USER_NAME}:100000:65535" | sudo tee -a /etc/subgid >/dev/null
+
+          mkdir -p "$HOME/.config/containers"
+          cat > "$HOME/.config/containers/registries.conf" <<'EOF'
+          unqualified-search-registries = ["docker.io"]
+
+          [[registry]]
+          prefix = "docker.io"
+          location = "docker.io"
+          EOF
+          cat > "$HOME/.config/containers/storage.conf" <<'EOF'
+          [storage]
+          driver = "overlay"
+
+          [storage.options.overlay]
+          mount_program = "/usr/bin/fuse-overlayfs"
+          EOF
+
+          # Force Apptainer into rootless mode (no starter-suid).
+          if [ -f /etc/apptainer/apptainer.conf ]; then
+            sudo sed -i 's/^allow setuid = yes/allow setuid = no/' /etc/apptainer/apptainer.conf || true
+          fi
+
+          buildah --version
+          apptainer --version
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: appspec-sif-bootstrap
+
+      - name: Build bootstrap appspec
+        run: cargo build --release --locked -p appspec
+
+      - name: Build appspec-%{version}.sif via appspec (rootless buildah + apptainer)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          APPSPEC_ENGINE: buildah
+          BUILDAH_ISOLATION: chroot
+        run: |
+          set -eu
+          # Keep the spec version/labels and output filename in sync with the
+          # version being built (Cargo.toml or workflow_dispatch input).
+          sed -i -E "s/^version[[:space:]]*=.*/version = \"${VERSION}\"/" appspec.appspec
+          grep -n '^version' appspec.appspec
+          target/release/appspec --version
+
+          # appspec build → buildah bud/push (rootless, OCI archive) →
+          # apptainer build (rootless) → appspec-<version>.sif.
+          target/release/appspec build --force appspec.appspec
+
+          SIF="appspec-${VERSION}.sif"
+          test -f "$SIF"
+          apptainer inspect --labels "$SIF" >/dev/null
+
+          mkdir -p dist
+          mv "$SIF" "dist/$SIF"
+          (cd dist && sha256sum "$SIF" > "$SIF.sha256")
+          ls -lh "dist/$SIF" "dist/$SIF.sha256"
+
+      - name: Smoke test appspec SIF (rootless apptainer)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          apptainer exec "dist/appspec-${VERSION}.sif" /usr/bin/appspec --version
+          apptainer inspect --labels "dist/appspec-${VERSION}.sif" | grep -q 'org.appspec.package.name'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appspec-sif-${{ steps.version.outputs.version }}
+          path: |
+            dist/appspec-${{ steps.version.outputs.version }}.sif
+            dist/appspec-${{ steps.version.outputs.version }}.sif.sha256
+          if-no-files-found: error
+          retention-days: 14

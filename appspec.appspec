@@ -1,0 +1,65 @@
+# =============================================================================
+# appspec spec: appspec itself
+#
+# Сборка релизного SIF с CLI appspec (статический musl-бинарник внутри
+# scratch-rootfs). Используется отдельным workflow `.github/workflows/
+# appspec-sif.yml` через `appspec build` (buildah + apptainer, rootless).
+# =============================================================================
+
+[package]
+name    = "appspec"
+version = "0.6.50"
+
+release     = "1"
+epoch       = 0
+summary     = "Build .appspec specs into Apptainer SIF images"
+description = """
+appspec собирает SIF-образы из декларативных .appspec-спеков: генерация
+Dockerfile/лаунчера, сборка через buildah/podman/docker и упаковка через
+apptainer. Включает работу с репозиториями, bundles, IPFS/IPNS и
+статической витриной пакетов.
+"""
+license  = "GPL-2.0-or-later"
+url      = "https://example.invalid/appspec"
+vendor   = "appspec"
+packager = "appspec CI <appspec@example.invalid>"
+bin      = "appspec"
+
+[build]
+# rust:alpine — только builder/collector; финальный слой собирается из
+# статического musl-бинарника в scratch-образе (см. template_file).
+base          = "rust:alpine"
+arch          = "amd64"
+template      = "appspec"
+template_file = "templates/Dockerfile.appspec.j2"
+
+[build.collect]
+binary = "%{_bindir}/%{bin}"
+
+[build.scratch]
+workdir = "/work"
+cmd     = ["%{_bindir}/%{bin}", "--version"]
+
+[build.scratch.env]
+LANG   = "C.UTF-8"
+LC_ALL = "C.UTF-8"
+TMPDIR = "/tmp"
+
+[runtime]
+mode    = "cli"
+command = "%{_bindir}/%{bin}"
+
+sif_file   = "%{name}-%{version}.sif"
+image_name = "%{name}:%{version}"
+
+env_passthrough = ["TERM"]
+
+binds       = []
+create_dirs = []
+
+[install]
+scope         = "user"
+launcher_name = "appspec-container"
+desktop       = false
+comment       = "appspec CLI (containerized, static musl)"
+extra_files   = []

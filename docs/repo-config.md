@@ -5,7 +5,7 @@ Phase 1: **два независимых конфига**, оба вне reposit
 | Файл | Что описывает | Кто использует |
 |---|---|---|
 | `repo-server.toml` | Один репозиторий: `root`, `policy`, `signing`, `server.listen`, `tokens`, `tls` | `serve`, `add`, `check`, `gc`, `reindex`, `sign`, `publish-index`, `export-oci`, `token`, `server init`, `migrate-config` |
-| `repos.toml` | Профили источников: `path` \| `url` \| `ipfs`, `token`, `trusted_keys`, `proxy` | `pull`, `push`, `search`, `ls`, `show`, `verify`, `client init`, `client ls` |
+| `repos.toml` | Профили источников: `path` \| `url` \| `ipns` (legacy `ipfs`), `sources`, `token`, `trusted_keys`, `proxy`, `share` | `pull`, `push`, `search`, `ls`, `show`, `verify`, `run`, `install`, `client init`, `client ls` |
 
 Repository root — **data-only**: `index.json`, `blobs/`, `packages/`, `refs/`, `.lock`. `config.toml` внутри root **не создаётся**; если он там есть — это legacy, см. [migrate-config](#migrate-config).
 
@@ -144,11 +144,14 @@ Seed применяется к клиентским read-командам (`ls`/
 
 | Поле | Формат | v1 |
 |---|---|---|
-| `path` | `/abs` или `~/…` | да |
+| `path` | `/abs` или `~/…` | да (не комбинируется с сетевыми полями) |
 | `url`  | `http(s)://…`, `ygg://[ipv6]…`, `mycelium://[ipv6]…` | да (https — reverse proxy; overlay — HTTP по IPv6) |
-| `ipfs` | `bafy…` | legacy; read/show через `ipfs://` поддержан, поле удаляется в v2 |
+| `ipns` | `k51…` (ed25519) или `12D3Koo…` (RSA) | да; можно комбинировать с `url` (fallback `ipns → url`) |
+| `ipfs` | `bafy…` | legacy, deprecated; поле удаляется в v2 |
 
-`kind_count() != 1` → `source must contain exactly one of path | url | ipfs`.
+`path` взаимоисключающ с сетевыми полями; без `path` нужен хотя бы один
+из `url` или `ipns` (ошибка: `source must contain path, or at least one of
+url | ipns`).
 
 ### `sources` — несколько источников (федерация)
 
@@ -215,8 +218,9 @@ appspec repo client ls   --client-config /etc/appspec/repos.toml
 | Файла нет | `client config not found; looked in: …` |
 | Дубликат `name` | `duplicate profile …` |
 | `default` на несуществующий | `default 'x' is not a known profile; known: […]` |
-| `source` с двумя полями | `exactly one of path \| url \| ipfs` |
-| `source.url` не http(s) | `must start with http:// or https://` |
+| `path` + `url`/`ipns`/`ipfs` | `source.path cannot be combined with url/ipns/ipfs` |
+| нет ни `path`, ни `url`, ни `ipns` | `source must contain path, or at least one of url \| ipns` |
+| `source.url` не http(s)/overlay | `must be http://, https://, ygg:// or mycelium://` |
 
 ---
 
@@ -377,7 +381,7 @@ $ appspec repo serve --listen 127.0.0.1:8844
 
 ## v1-ограничения
 
-* HTTPS на клиенте — только через reverse proxy. `http_request` возвращает `only http:// URLs supported in v1`.
+* HTTPS на клиенте repo HTTP — только через reverse proxy. `http_request` возвращает `only http:// URLs supported in v1`; сервер (`repo serve`) поддерживает TLS через `[server.tls]` (`cert`/`key`, rustls).
 * Overlay-сети: `source.url` принимает `ygg://[ipv6]…` и `mycelium://[ipv6]…` (нормализуются в HTTP по IPv6); `onion://`/`i2p://` требуют SOCKS5/HTTP proxy и пока возвращают ошибку. `proxy = "…"` в профиле остаётся заделом.
 * `source.ipfs` — deprecated (`source.ipns`); read-команды и `repo show` поддерживают `ipfs://<index-cid>`, но поле будет удалено в v2.
 * `token = "keyring:…"` — v2.

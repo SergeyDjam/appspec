@@ -29,6 +29,7 @@ site/
 | `http://host:port` | `kind = "http"`, `url` | читает `<url>/index.json` |
 | `ipns://k51…` | `kind = "ipns"`, `ipns`, `ipns_gateway` | читает `<gateway>/ipns/<name>/index.json` |
 | `ipfs://bafy…` | `kind = "ipfs"`, `ipfs`, `ipns_gateway` | читает `<gateway>/ipfs/<cid>/index.json` |
+| `https://gw/ipns/k51…` | `kind = "http"`, `url`, `ipns_gateway` | первый gateway — URL, остальные из списка как fallback |
 
 IPNS/IPFS-браузеры не разрешают нативно: используется HTTP-gateway
 (`https://ipfs.io` по умолчанию, можно локальный узел). DNSLink работает тем же
@@ -127,30 +128,25 @@ appspec site check --config site/site.toml --out site/public
 
 ### GitHub Pages
 
-`ci.yml` разделяет проверку и публикацию:
+`ci.yml` отвечает за проверки и сборку, а публикация storefront разделена:
 
 - `pages-check` (pull request) собирает fixture-витрину и запускает
   `site check`, но не загружает artifact и ничего не деплоит;
-- `pages-build` (push в `main`/`master` или `workflow_dispatch`) деплоит
-  только если `APPSPEC_SITE_SOURCE` задан и не указывает на
-  `tests/fixtures/...`. Если переменная пуста или равна fixture,
-  сборка и `site check` всё равно выполняются для проверки, но
-  `upload-pages-artifact` и job `pages` пропускаются. Перед upload
-  дополнительно проверяется `data/catalog.json`: fixture-каталог
-  (`fixture/appspec-repo`) не публикуется.
-- старый `.github/workflows/pages.yml` заменён отключённой заглушкой:
-  если на remote остался прошлый workflow, синхронизация дерева перезапишет
-  его, и он больше не сможет задеплоить тестовые данные.
-- для ручной проверки/публикации у `workflow_dispatch` есть inputs
+- `pages-build` (push в `main`/`master`) деплоит только если
+  `APPSPEC_SITE_SOURCE` задан и не указывает на `tests/fixtures/...`.
+  Если переменная пуста или равна fixture, сборка и `site check` всё равно
+  выполняются для проверки, но `upload-pages-artifact` и job `pages`
+  пропускаются. Перед upload дополнительно проверяется `data/catalog.json`:
+  fixture-каталог (`fixture/appspec-repo`) не публикуется.
+- Отдельный workflow `.github/workflows/pages.yml` обновляет сайт **по
+  расписанию каждые 6 часов** (`cron: '17 */6 * * *'`) и запускается вручную
+  через `workflow_dispatch`. Он собирает `appspec` из исходников, строит
+  витрину и деплоит её на GitHub Pages. Для ручного запуска доступны inputs
   `site_source`, `ipns_gateway` и `runtime_proxy`; они перекрывают
   `APPSPEC_SITE_SOURCE`/`APPSPEC_IPNS_GATEWAY`/`APPSPEC_IPNS_PROXY`.
   Локальный gateway при необходимости ставится первым в значении
-  `ipns_gateway`.
-- `pages-refresh` запускается по расписанию (каждые 2 часа) и пересобирает
-  статическую витрину из HTTP-gateway на сервере. Это работает без
-  HTTPS-прокси и без mixed content; новые пакеты/страницы появляются в
-  пределах интервала. Для немедленного обновления запустите `pages-build`
-  вручную.
+  `ipns_gateway`. Если `APPSPEC_SITE_SOURCE` пуст или указывает на fixture,
+  workflow завершается без деплоя (warning).
 - Для удалённого источника (`http(s)://`, `ipns://`, `ipfs://`) deploy-jobs
   запускают только `site build`: повторный `site check` заново скачивал бы
   весь репозиторий, удваивал нагрузку на gateway и давал ложный drift при
