@@ -1,25 +1,31 @@
 # Design — deb/rpm release packages
 
-## Workflow
+## Workflows
 
-`/.github/workflows/appspec-packages.yml` is manual (`workflow_dispatch`) and
-independent of `ci.yml`. Inputs:
+### Release CI (`ci.yml`)
 
-- `ref` — git ref/tag; defaults to the workflow ref;
-- `version` — optional override; defaults to root `Cargo.toml` version.
+The x86_64 matrix entry of `build-musl` already produces the static
+`appspec`/`appspec-mcp` binaries in `rust:alpine` (target-specific
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS` + `--target`). Right after
+that it:
 
-Jobs run on `ubuntu-24.04` and use Docker:
+1. runs `scripts/package-deb.sh` inside `debian:bookworm` and smoke-tests
+   the extracted `.deb`;
+2. runs `scripts/package-rpm.sh` inside `centos:7` (vault repos) and
+   smoke-tests the extracted `.rpm`;
+3. uploads artifact `appspec-packages-x86_64` with the packages and their
+   `.sha256` files.
 
-1. **Static binaries:** `rust:alpine` builds
-   `cargo build --release --locked --workspace --target x86_64-unknown-linux-musl`
-   with `-C target-feature=+crt-static -C relocation-model=static`; `file`
-   must report `statically linked`/`static-pie linked` for both binaries.
-2. **Debian package:** `debian:bookworm` installs `dpkg-dev` and runs
-   `bash scripts/package-deb.sh`.
-3. **CentOS 7 package:** `centos:7` rewrites `CentOS-*.repo` to
-   `http://vault.centos.org/centos/7.9.2009`, installs `rpm-build`, `cpio`
-   and `xz`, and runs `bash scripts/package-rpm.sh`.
-4. Host creates `dist/SHA256SUMS-<version>.txt` and uploads one artifact.
+The `release` job downloads all artifacts, verifies that
+`appspec_<version>_amd64.deb` and `appspec-<version>-1.el7.x86_64.rpm` are
+present, concatenates all `*.sha256` into `SHA256SUMS`, and publishes
+`.deb`/`.rpm` together with tarballs and `SHA256SUMS` to GitHub Releases.
+
+### Manual workflow (`appspec-packages.yml`)
+
+`workflow_dispatch` with `ref` and optional `version` inputs builds the same
+packages on demand, creates `dist/SHA256SUMS-<version>.txt`, and uploads one
+artifact `appspec-packages-<version>`.
 
 Container-written files are `chown`ed back to the runner UID/GID so artifact
 upload and cleanup work.
@@ -54,5 +60,6 @@ upload and cleanup work.
   `appspec --version` and `appspec-mcp --help`.
 - Inside `centos:7`: `rpm -qip`, `rpm -qlp`, `rpm2cpio | cpio -idm`, then run
   extracted `appspec --version` and `appspec-mcp --help`.
-- Scripts write a `.sha256` next to each package; the workflow additionally
-  writes and verifies `dist/SHA256SUMS-<version>.txt`.
+- Scripts write a `.sha256` next to each package. Release CI folds these
+  into the release `SHA256SUMS`; the manual workflow additionally writes and
+  verifies `dist/SHA256SUMS-<version>.txt`.

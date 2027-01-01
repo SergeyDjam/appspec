@@ -19,11 +19,15 @@ COPY i18n ./i18n
 COPY mcp/Cargo.toml ./mcp/Cargo.toml
 COPY mcp/src ./mcp/src
 
-ENV RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static"
+# Target-specific flags are required here: global RUSTFLAGS would also be
+# passed to proc-macro crates (clap_derive, serde_derive, ...) which cannot be
+# built with static relocation on x86_64-unknown-linux-musl. Building with
+# --target makes Cargo compile proc-macros for the host without these flags.
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static"
 RUN set -eu ; \
-    cargo build --release --locked -p appspec ; \
-    strip target/release/appspec 2>/dev/null || true ; \
-    file target/release/appspec | tee /tmp/appspec.file ; \
+    cargo build --release --locked -p appspec --target x86_64-unknown-linux-musl ; \
+    strip target/x86_64-unknown-linux-musl/release/appspec 2>/dev/null || true ; \
+    file target/x86_64-unknown-linux-musl/release/appspec | tee /tmp/appspec.file ; \
     grep -Eq 'statically linked|static-pie linked' /tmp/appspec.file
 
 # ========== Stage 2: collector — минимальный rootfs ==========
@@ -32,7 +36,7 @@ FROM builder AS collector
 RUN set -eu ; \
     mkdir -p /bundle/etc/ssl/certs /bundle/bin /bundle/usr/bin \
              /bundle/tmp /bundle/work /bundle/.singularity.d/env ; \
-    cp target/release/appspec /bundle/usr/bin/appspec ; \
+    cp target/x86_64-unknown-linux-musl/release/appspec /bundle/usr/bin/appspec ; \
     chmod +x /bundle/usr/bin/appspec ; \
     cp /etc/ssl/certs/ca-certificates.crt /bundle/etc/ssl/certs/ ; \
     ln -s /etc/ssl/certs/ca-certificates.crt /bundle/etc/ssl/cert.pem ; \

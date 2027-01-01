@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2027-01-01**, appspec **0.6.51**.
+Актуально на **2027-01-01**, appspec **0.6.52**.
 
 Приоритеты:
 
@@ -87,6 +87,12 @@
   completions и контрольными суммами (артефакт `appspec-packages-<version>`);
   для `appspec-sif.yml` исправлена установка Apptainer на Ubuntu 24.04
   через `ppa:apptainer/ppa`.
+- 0.6.52: исправлена сборка релизного SIF: `Dockerfile.appspec.j2` использует
+  target-specific `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS` и
+  `--target x86_64-unknown-linux-musl`, чтобы статические флаги не попадали
+  в proc-macro crates (`clap_derive` и др.); `.deb` и `.el7.x86_64.rpm`
+  добавлены в релизный `ci.yml` (job `build-musl` x86_64), их `.sha256`
+  входят в общий `SHA256SUMS`, а сами пакеты прикладываются к GitHub Release.
 
 ## Осталось из прежнего плана
 

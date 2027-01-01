@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.52] - 2027-01-01
+
+### Changed
+
+- **`.deb` and `.rpm` packages are built in release CI and published with
+  releases.** The x86_64 `build-musl` job in `ci.yml` now builds and
+  smoke-tests the Debian and CentOS 7 packages right after the static musl
+  binaries and uploads them as `appspec-packages-x86_64`; the `release` job
+  validates their presence, adds their `.sha256` files to the combined
+  `SHA256SUMS`, and attaches `.deb`/`.rpm` to the GitHub Release alongside the
+  tarballs. The manual `.github/workflows/appspec-packages.yml` workflow
+  remains for ad-hoc builds.
+
+### Fixed
+
+- **Release SIF build failed on proc-macro crates.** The release SIF
+  Dockerfile template (`templates/Dockerfile.appspec.j2`) set global
+  `RUSTFLAGS` with `+crt-static` and `relocation-model=static`. Cargo passed
+  them to proc-macro crates such as `clap_derive`, which then failed with
+  `cannot produce proc-macro ... target x86_64-unknown-linux-musl does not
+  support these crate types`. The template now sets target-specific
+  `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS` and builds with
+  `--target x86_64-unknown-linux-musl` (the same scheme as the musl release
+  CI), so static flags apply only to target artifacts and proc-macros build
+  for the host.
+
 ## [0.6.51] - 2027-01-01
 
 ### Added

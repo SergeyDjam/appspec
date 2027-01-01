@@ -13,13 +13,17 @@
       binary-only spec с `Release: 1.el7`, xz payload, `AutoReqProv: no`,
       docs/license, `.sha256`.
 
-## T2. Manual workflow
+## T2. Workflows
 - [x] `/.github/workflows/appspec-packages.yml` с `workflow_dispatch`
       (`ref`, `version`) и сборкой статических musl-бинарников в Alpine.
 - [x] Сборка `.deb` в `debian:bookworm` и `.rpm` в `centos:7` (vault-репозитории).
 - [x] Smoke-тесты payload внутри целевых контейнеров.
 - [x] Общий `SHA256SUMS-<version>.txt` и единый artifact
-      `appspec-packages-<version>`.
+      `appspec-packages-<version>` в ручном workflow.
+- [x] Интеграция в релизный `ci.yml`: job `build-musl` (x86_64) собирает
+      пакеты и загружает `appspec-packages-x86_64`; job `release` проверяет
+      их наличие, включает `.sha256` в `SHA256SUMS` и прикладывает `.deb`/
+      `.rpm` к GitHub Release.
 
 ## T3. Documentation
 - [x] Обновить `README.md`, `README_ru.md`, `docs/engines.md`,

@@ -175,9 +175,9 @@ APPSPEC_ENGINE=buildah BUILDAH_ISOLATION=chroot appspec build --force appspec.ap
 
 ## Сборка deb/rpm пакетов appspec
 
-Отдельный ручной workflow `.github/workflows/appspec-packages.yml`
-(`workflow_dispatch`, inputs `ref`/`version`) собирает системные пакеты с
-теми же статическими musl-бинарниками `appspec` и `appspec-mcp`:
+Системные пакеты собираются в релизном `ci.yml` (job `build-musl`,
+`matrix.arch == x86_64`) сразу после статических musl-бинарников и
+прикладываются к GitHub Releases вместе с tar.gz:
 
 - `.deb` (`appspec_<version>_amd64.deb`) — внутри `debian:bookworm`
   (`dpkg-deb`), с `/usr/bin/appspec`, `/usr/bin/appspec-mcp`,
@@ -187,18 +187,23 @@ APPSPEC_ENGINE=buildah BUILDAH_ISOLATION=chroot appspec build --force appspec.ap
   `/usr/bin/appspec-mcp` и документацией в `/usr/share/doc/appspec/`.
 
 Оба пакета проверяются (`dpkg-deb --info/--contents`/распаковка,
-`rpm -qip/-qlp`/`rpm2cpio`), получают `.sha256` и общий
-`SHA256SUMS-<version>.txt` и публикуются одним GitHub Actions artifact
-`appspec-packages-<version>`. Скрипты `scripts/package-deb.sh` и
-`scripts/package-rpm.sh` можно запускать локально при наличии
-`dpkg-deb`/`rpmbuild`:
+`rpm -qip/-qlp`/`rpm2cpio`) и загружаются artifact'ом
+`appspec-packages-x86_64`; release job проверяет их наличие, включает их
+`.sha256` в общий `SHA256SUMS` и прикрепляет `.deb`/`.rpm` к релизу.
+
+Отдельный ручной workflow `.github/workflows/appspec-packages.yml`
+(`workflow_dispatch`, inputs `ref`/`version`) собирает те же пакеты по
+запросу, проверяет их и публикует одним artifact'ом
+`appspec-packages-<version>` с `.sha256` и общим
+`SHA256SUMS-<version>.txt`.
+
+Скрипты `scripts/package-deb.sh` и `scripts/package-rpm.sh` общие для обоих
+workflow и могут запускаться локально при наличии `dpkg-deb`/`rpmbuild`:
 
 ~~~
-bash scripts/package-deb.sh 0.6.51 amd64 target/x86_64-unknown-linux-musl/release dist
-bash scripts/package-rpm.sh 0.6.51 x86_64 target/x86_64-unknown-linux-musl/release dist
+bash scripts/package-deb.sh 0.6.52 amd64 target/x86_64-unknown-linux-musl/release dist
+bash scripts/package-rpm.sh 0.6.52 x86_64 target/x86_64-unknown-linux-musl/release dist
 ~~~
-
-Workflow не меняет стабильный `ci.yml`.
 
 ## Что происходит по шагам
 

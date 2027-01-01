@@ -9,32 +9,37 @@ completions and package-manager metadata.
 
 ## Goals
 
-- Add a separate manual GitHub Actions workflow `appspec-packages.yml`
-  (`workflow_dispatch`, optional `ref`/`version` inputs) that builds:
+- Build packages in the release CI (`ci.yml`, `build-musl` x86_64 job) and
+  attach them to GitHub Releases alongside the tarballs:
   - `appspec_<version>_amd64.deb` for Debian (`debian:bookworm`);
   - `appspec-<version>-1.el7.x86_64.rpm` for CentOS 7 (`centos:7`).
+- Keep a separate manual GitHub Actions workflow `appspec-packages.yml`
+  (`workflow_dispatch`, optional `ref`/`version` inputs) for ad-hoc builds.
 - Ship statically linked musl binaries (`appspec`, `appspec-mcp`) so the
   packages have no glibc/libstdc++ version constraints.
 - Include docs, license/copyright, completions where applicable, and
-  checksums (`.sha256` plus combined `SHA256SUMS-<version>.txt`).
+  checksums (`.sha256`, included in the release `SHA256SUMS`; manual workflow
+  also produces combined `SHA256SUMS-<version>.txt`).
 - Smoke-test each package's payload on its target distribution before upload.
 - Provide reusable local scripts `scripts/package-deb.sh` and
   `scripts/package-rpm.sh`.
 
 ## Non-goals
 
-- No changes to the stable `ci.yml` release pipeline or existing tarball/SIF
-  artifacts.
 - No multi-architecture packages (amd64/x86_64 only for now) and no APT/YUM
   repository publishing.
 - No package signing.
-- No `.appspec`/template/CLI behavior changes.
+- No changes to existing tarball/SIF artifacts or `.appspec`/template/CLI
+  behavior.
 
 ## Acceptance criteria
 
-- `workflow_dispatch` run produces one artifact `appspec-packages-<version>`
-  containing both packages, per-file `.sha256` files and
-  `SHA256SUMS-<version>.txt`.
+- Release CI uploads `appspec-packages-x86_64`; the `release` job requires
+  both packages, includes their `.sha256` in `SHA256SUMS`, and publishes
+  `.deb`/`.rpm` as GitHub Release assets.
+- Manual `workflow_dispatch` run produces one artifact
+  `appspec-packages-<version>` containing both packages, per-file `.sha256`
+  files and `SHA256SUMS-<version>.txt`.
 - `.deb` installs on Debian-compatible hosts and ships `/usr/bin/appspec` and
   `/usr/bin/appspec-mcp`.
 - `.rpm` has `el7` release, xz payload, no auto-generated host dependencies,
