@@ -18,6 +18,35 @@ This directory contains the spec-driven contract for the `appspec-mcp` change.
   - `proposal.md` — ТЗ и acceptance criteria;
   - `design.md` — архитектура и решения;
   - `tasks.md` — план фаз T0–T7.
+- `changes/unify-build-templates/` — план рефакторинга встроенных
+  Dockerfile-шаблонов (единый `Dockerfile.j2` + декларативные Rust-профили):
+  - `proposal.md` — цели, non-goals, совместимость и acceptance criteria;
+  - `design.md` — оси профилей, макросы, приоритет поиска и миграция;
+  - `tasks.md` — фазы T0–T6 и гейты;
+  - `specs/build-templates/spec.md` — требования TPL-1…TPL-7 со сценариями.
+- `changes/simplify-spec-format/` — план рефакторинга `.appspec`:
+  `[devices]` (`x11`/`audio`/`video`/`virtual`/...), расширенные
+  RPM-style макросы (включая list-valued) и миграция примеров:
+  - `proposal.md` — цели, non-goals, требования DEV-*/MAC-* и AC;
+  - `design.md` — таблица раскрытия `[devices]`, merge/приоритеты,
+    макросы, SIF-labels и миграция;
+  - `tasks.md` — фазы T0–T5 и гейты;
+  - `specs/devices/spec.md`, `specs/spec-macros/spec.md` — требования со
+    сценариями.
+- `changes/self-contained-sif/` — план самодостаточного и
+  самоисполняемого SIF (embedded launcher, spec, SIF-шаблон и manifest):
+  - `proposal.md` — цели, ограничения Apptainer runscript, требования
+    SIF-1…SIF-7 и AC;
+  - `design.md` — layout `/.appspec/`, injection в сборку, split
+    container/host launcher, безопасность и совместимость;
+  - `tasks.md` — фазы T0–T5 и гейты;
+  - `specs/self-contained-sif/spec.md` — требования со сценариями.
+- `changes/add-deb-rpm-packages/` — релизные `.deb`/`.rpm` пакеты:
+  - `proposal.md` — цели, non-goals и AC;
+  - `design.md` — workflow `appspec-packages.yml`, скрипты упаковки,
+    содержимое пакетов, smoke-тесты и checksums;
+  - `tasks.md` — задачи T0–T4;
+  - `specs/linux-packages/spec.md` — требования PKG-1…PKG-5 со сценариями.
 
 Full human-readable MCP plan:
 `/config/legacy/home/.opencode/plan/appspec-mcp-plan.md`.

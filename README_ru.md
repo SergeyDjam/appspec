@@ -43,6 +43,9 @@
 - **Релизный SIF-артефакт:** ручной workflow `.github/workflows/appspec-sif.yml`
   собирает `appspec-<version>.sif` через `appspec build appspec.appspec` в
   rootless buildah + apptainer.
+- **Linux-пакеты:** ручной workflow `.github/workflows/appspec-packages.yml`
+  собирает `.deb` для Debian и `.el7.x86_64.rpm` для CentOS 7 со статическими
+  musl-бинарниками, документацией и контрольными суммами.
 
 ## Установка
 
@@ -78,10 +81,14 @@ install -m755 target/release/appspec ~/.local/bin/
 | `appspec-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec` (Alpine/musl) |
 | `appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec-mcp` (Alpine/musl) |
 | `appspec-<ver>.sif` (ручной workflow) | SIF со статическим musl-`appspec`, сборка в rootless buildah + apptainer |
+| `appspec_<ver>_amd64.deb` (ручной workflow) | Debian-пакет (статические musl-`appspec`/`appspec-mcp`, docs, completions) |
+| `appspec-<ver>-1.el7.x86_64.rpm` (ручной workflow) | RPM-пакет для CentOS 7 (статические musl-`appspec`/`appspec-mcp`, docs) |
 
 Glibc-сборки собираются для `x86_64`, `aarch64`, `riscv64`; статические
 musl-сборки — в Alpine для `x86_64` и `aarch64`. SIF-артефакт собирается
-отдельным ручным workflow `.github/workflows/appspec-sif.yml` (см. ниже).
+отдельным ручным workflow `.github/workflows/appspec-sif.yml`, а `.deb`/`.rpm`
+— workflow `.github/workflows/appspec-packages.yml` (см.
+[`docs/engines.md`](docs/engines.md)).
 
 ### Bash completion
 

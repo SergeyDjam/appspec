@@ -42,6 +42,9 @@ OCI export.
 - **Release SIF artifact:** manual `.github/workflows/appspec-sif.yml`
   builds `appspec-<version>.sif` via `appspec build appspec.appspec` in
   rootless buildah + apptainer.
+- **Linux packages:** manual `.github/workflows/appspec-packages.yml`
+  builds a `.deb` for Debian and an `.el7.x86_64.rpm` for CentOS 7 with
+  static musl binaries, docs and checksums.
 
 ## Installation
 
@@ -77,11 +80,14 @@ GitHub Releases publish prebuilt tarballs with `.sha256` checksums:
 | `appspec-<ver>-linux-musl-<arch>.tar.gz` | statically linked `appspec` (Alpine/musl) |
 | `appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` | statically linked `appspec-mcp` (Alpine/musl) |
 | `appspec-<ver>.sif` (manual workflow) | SIF with static musl `appspec`, built in rootless buildah + apptainer |
+| `appspec_<ver>_amd64.deb` (manual workflow) | Debian package (static musl `appspec`/`appspec-mcp`, docs, completions) |
+| `appspec-<ver>-1.el7.x86_64.rpm` (manual workflow) | RPM package for CentOS 7 (static musl `appspec`/`appspec-mcp`, docs) |
 
 Glibc artifacts are built for `x86_64`, `aarch64`, `riscv64`; static musl
 artifacts are built in Alpine for `x86_64` and `aarch64`. The SIF artifact
-is produced by the separate manual workflow `.github/workflows/appspec-sif.yml`
-(see below).
+is produced by the separate manual workflow `.github/workflows/appspec-sif.yml`;
+the `.deb`/`.rpm` packages by `.github/workflows/appspec-packages.yml` (see
+[`docs/engines.md`](docs/engines.md)).
 
 ### Bash completion
 

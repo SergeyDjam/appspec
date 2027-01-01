@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2027-01-01**, appspec **0.6.50**.
+Актуально на **2027-01-01**, appspec **0.6.51**.
 
 Приоритеты:
 
@@ -81,6 +81,12 @@
   `docs/repo-config.md`, `docs/spec.md`); разделы о лицензии перенесены в
   конец README; версия синхронизирована в Cargo.toml/Cargo.lock/
   appspec.appspec.
+- 0.6.51: ручной workflow `appspec-packages.yml` собирает `.deb` (Debian,
+  `debian:bookworm`) и `.el7.x86_64.rpm` (CentOS 7, `centos:7` + vault)
+  со статическими musl-бинарниками `appspec`/`appspec-mcp`, документацией,
+  completions и контрольными суммами (артефакт `appspec-packages-<version>`);
+  для `appspec-sif.yml` исправлена установка Apptainer на Ubuntu 24.04
+  через `ppa:apptainer/ppa`.
 
 ## Осталось из прежнего плана
 
@@ -104,6 +110,21 @@
 
 ### P2. Repo/сборка
 
+- **Унификация встроенных Dockerfile-шаблонов:** один `Dockerfile.j2` +
+  декларативные Rust-профили (`SourceStrategy`/`PackageManager`/`Collector`/
+  `FinalStage`/extras), существующие 17 имён и алиасов сохраняются,
+  custom `template_file`/`template_dir` приоритетнее. План и OpenSpec:
+  [`openspec/changes/unify-build-templates/`](../openspec/changes/unify-build-templates/proposal.md).
+- **Рефакторинг `.appspec`:** секция `[devices]` (`video`, `audio`,
+  `virtual`, `x11`, `dbus`, `shm`, ...) вместо ручных mount/env/setup,
+  расширенные RPM-style макросы (включая list-valued) и миграция
+  примеров. План и OpenSpec:
+  [`openspec/changes/simplify-spec-format/`](../openspec/changes/simplify-spec-format/proposal.md).
+- **Самодостаточный и самоисполняемый SIF:** встроенные в SIF launcher,
+  спек, шаблон/Dockerfile и manifest; `exec ./package.sif` /
+  `apptainer run`, автономные метаданные и `appspec run ./package.sif`.
+  План и OpenSpec:
+  [`openspec/changes/self-contained-sif/`](../openspec/changes/self-contained-sif/proposal.md).
 - Реальная проверка `template = "electron"` на хосте с buildah/apptainer.
 - Уменьшение зависимости GUI-шаблонов от magicpak.
 - Опция `fakeroot` в спеке.
