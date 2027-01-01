@@ -173,6 +173,33 @@ apptainer build --help и ищется подстрока --startscript.
 APPSPEC_ENGINE=buildah BUILDAH_ISOLATION=chroot appspec build --force appspec.appspec
 ~~~
 
+## Сборка deb/rpm пакетов appspec
+
+Отдельный ручной workflow `.github/workflows/appspec-packages.yml`
+(`workflow_dispatch`, inputs `ref`/`version`) собирает системные пакеты с
+теми же статическими musl-бинарниками `appspec` и `appspec-mcp`:
+
+- `.deb` (`appspec_<version>_amd64.deb`) — внутри `debian:bookworm`
+  (`dpkg-deb`), с `/usr/bin/appspec`, `/usr/bin/appspec-mcp`,
+  документацией, copyright и bash/zsh/fish-completion;
+- `.rpm` (`appspec-<version>-1.el7.x86_64.rpm`) — внутри `centos:7`
+  (`rpm-build`, vault-репозитории EOL CentOS 7), с `/usr/bin/appspec`,
+  `/usr/bin/appspec-mcp` и документацией в `/usr/share/doc/appspec/`.
+
+Оба пакета проверяются (`dpkg-deb --info/--contents`/распаковка,
+`rpm -qip/-qlp`/`rpm2cpio`), получают `.sha256` и общий
+`SHA256SUMS-<version>.txt` и публикуются одним GitHub Actions artifact
+`appspec-packages-<version>`. Скрипты `scripts/package-deb.sh` и
+`scripts/package-rpm.sh` можно запускать локально при наличии
+`dpkg-deb`/`rpmbuild`:
+
+~~~
+bash scripts/package-deb.sh 0.6.51 amd64 target/x86_64-unknown-linux-musl/release dist
+bash scripts/package-rpm.sh 0.6.51 x86_64 target/x86_64-unknown-linux-musl/release dist
+~~~
+
+Workflow не меняет стабильный `ci.yml`.
+
 ## Что происходит по шагам
 
 Один вызов appspec build выполняет:

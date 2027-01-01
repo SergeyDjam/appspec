@@ -1,0 +1,165 @@
+name: appspec-packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref/tag to build (default: current workflow ref)"
+        required: false
+        type: string
+      version:
+        description: "Optional version override (default: Cargo.toml version)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appspec-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-packages:
+    name: build deb and rpm packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -eu
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+          fi
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "appspec package version: $VERSION"
+
+      - name: Build static musl binaries in Alpine
+        run: |
+          set -eu
+          # Static musl binaries run on both Debian and CentOS 7 without
+          # glibc/libstdc++ version constraints.
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src \
+            -e CARGO_TERM_COLOR=always \
+            rust:alpine sh -c '
+              set -eu
+              apk add --no-cache build-base musl-dev file
+              rustup target add x86_64-unknown-linux-musl
+              export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static"
+              cargo build --release --locked --workspace --target x86_64-unknown-linux-musl
+              for bin in appspec appspec-mcp; do
+                FILE_TYPE=$(file "target/x86_64-unknown-linux-musl/release/$bin")
+                echo "$FILE_TYPE"
+                echo "$FILE_TYPE" | grep -Eq "statically linked|static-pie linked"
+              done
+              "target/x86_64-unknown-linux-musl/release/appspec" --version
+              "target/x86_64-unknown-linux-musl/release/appspec-mcp" --help >/dev/null
+            '
+
+      - name: Build and smoke-test Debian package (.deb) in debian:bookworm
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          mkdir -p dist
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src \
+            -e VERSION="$VERSION" \
+            -e HOST_UID="$HOST_UID" \
+            -e HOST_GID="$HOST_GID" \
+            debian:bookworm sh -c '
+              set -eu
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends dpkg-dev findutils xz-utils
+              bash scripts/package-deb.sh "$VERSION" amd64 \
+                target/x86_64-unknown-linux-musl/release dist
+              DEB="dist/appspec_${VERSION}_amd64.deb"
+              dpkg-deb -I "$DEB"
+              dpkg-deb -c "$DEB" >/dev/null
+              TMP="$(mktemp -d)"
+              dpkg-deb -x "$DEB" "$TMP"
+              "$TMP/usr/bin/appspec" --version
+              "$TMP/usr/bin/appspec-mcp" --help >/dev/null
+              rm -rf "$TMP"
+              chown "$HOST_UID:$HOST_GID" \
+                "dist/appspec_${VERSION}_amd64.deb" \
+                "dist/appspec_${VERSION}_amd64.deb.sha256"
+            '
+
+      - name: Build and smoke-test CentOS 7 RPM package (.el7.rpm) in centos:7
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          mkdir -p dist
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src \
+            -e VERSION="$VERSION" \
+            -e HOST_UID="$HOST_UID" \
+            -e HOST_GID="$HOST_GID" \
+            centos:7 sh -c '
+              set -eu
+              # CentOS 7 is EOL: point yum at the vault archive.
+              sed -i -e "s|^mirrorlist=|#mirrorlist=|g" \
+                -e "s|^#baseurl=http://mirror.centos.org/centos/\$releasever|baseurl=http://vault.centos.org/centos/7.9.2009|g" \
+                /etc/yum.repos.d/CentOS-*.repo
+              yum clean all >/dev/null
+              yum install -y rpm-build cpio xz >/dev/null
+              bash scripts/package-rpm.sh "$VERSION" x86_64 \
+                target/x86_64-unknown-linux-musl/release dist
+              RPM="dist/appspec-${VERSION}-1.el7.x86_64.rpm"
+              rpm -qip "$RPM"
+              rpm -qlp "$RPM"
+              TMP="$(mktemp -d)"
+              rpm2cpio "$RPM" | (cd "$TMP" && cpio -idm --quiet)
+              "$TMP/usr/bin/appspec" --version
+              "$TMP/usr/bin/appspec-mcp" --help >/dev/null
+              rm -rf "$TMP"
+              chown "$HOST_UID:$HOST_GID" \
+                "dist/appspec-${VERSION}-1.el7.x86_64.rpm" \
+                "dist/appspec-${VERSION}-1.el7.x86_64.rpm.sha256"
+            '
+
+      - name: Create combined checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          DEB="appspec_${VERSION}_amd64.deb"
+          RPM="appspec-${VERSION}-1.el7.x86_64.rpm"
+          test -f "dist/$DEB"
+          test -f "dist/$RPM"
+          ( cd dist && sha256sum "$DEB" "$RPM" > "SHA256SUMS-${VERSION}.txt" )
+          ( cd dist && sha256sum -c "SHA256SUMS-${VERSION}.txt" )
+          cat "dist/SHA256SUMS-${VERSION}.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appspec-packages-${{ steps.version.outputs.version }}
+          path: |
+            dist/appspec_${{ steps.version.outputs.version }}_amd64.deb
+            dist/appspec_${{ steps.version.outputs.version }}_amd64.deb.sha256
+            dist/appspec-${{ steps.version.outputs.version }}-1.el7.x86_64.rpm
+            dist/appspec-${{ steps.version.outputs.version }}-1.el7.x86_64.rpm.sha256
+            dist/SHA256SUMS-${{ steps.version.outputs.version }}.txt
+          if-no-files-found: error
+          retention-days: 14

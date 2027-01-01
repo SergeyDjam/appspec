@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.51] - 2027-01-01
+
+### Added
+
+- **Manual CI for `.deb` and `.rpm` release packages.** New separate
+  workflow `.github/workflows/appspec-packages.yml` (`workflow_dispatch`,
+  optional `ref`/`version` inputs) builds the static musl `appspec` and
+  `appspec-mcp` binaries in Alpine, then creates
+  `appspec_<version>_amd64.deb` inside `debian:bookworm` (with docs,
+  copyright and bash/zsh/fish completions) and
+  `appspec-<version>-1.el7.x86_64.rpm` inside `centos:7`
+  (with `rpm-build`, vault repos and docs), smoke-tests both packages and
+  uploads them as the `appspec-packages-<version>` artifact together with
+  `.sha256` files and a combined `SHA256SUMS-<version>.txt`. Packaging
+  scripts `scripts/package-deb.sh` and `scripts/package-rpm.sh` can also be
+  run locally. The workflow does not affect the stable `ci.yml` release
+  pipeline.
+
+### Fixed
+
+- **`appspec-sif` workflow Apptainer installation on Ubuntu 24.04.**
+  `apptainer` is not available in the Ubuntu archive (`Unable to locate
+  package apptainer`). The workflow now installs `software-properties-common`
+  and Apptainer from the official `ppa:apptainer/ppa` after installing
+  buildah and rootless dependencies, then configures rootless Apptainer as
+  before.
+
 ## [0.6.50] - 2027-01-01
 
 ### Changed
