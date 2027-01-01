@@ -24,8 +24,25 @@
 - **Локальный репозиторий SIF (`appspec repo`):** content-addressed blobs,
   RPM-style метаданные, поиск, sign/verify (ed25519), HTTP-сервер,
   push/pull, IPFS pin/pull, OCI export через `oras`.
-- **Пользовательские шаблоны:** поиск в 6 местах с предсказуемым приоритетом.
+- **Пользовательские шаблоны:** поиск в местах с предсказуемым приоритетом.
 - **Shell-completions:** bash, zsh, fish, elvish, powershell.
+- **Витрина (`appspec site`):** статический каталог с RSS/Atom, i18n,
+  иконками theSVG, обновлением рантайма, упорядоченным fallback
+  IPFS/IPNS-gateway и действиями «Старт»/«Установить» (`appspec://CID`,
+  `appspec://CID?=install`).
+- **MCP-сервер (`appspec-mcp`):** workspace-член за `appspec mcp`,
+  stdio/Streamable HTTP, конфиг и skills.
+- **IPFS/IPNS и федерация:** внешний kubo или встроенный offline-backend
+  (`repo ipfs ...`, CARv1 import/export, loopback gateway), IPv4/IPv6/IPNS
+  gateway'и, подписанный `index.json`, источники URL/IPFS/IPNS/OCI и
+  федеративные read-команды через повторяемый `--repo` / `sources` профиля.
+- **Поиск и жизненный цикл пакетов:** `appspec search` (фильтры,
+  `--installed`), `appspec run <package>` с pull/кэшем/установленным
+  launcher'ом, `appspec install` и `appspec uninstall` с user/global scope
+  и `.desktop`.
+- **Релизный SIF-артефакт:** ручной workflow `.github/workflows/appspec-sif.yml`
+  собирает `appspec-<version>.sif` через `appspec build appspec.appspec` в
+  rootless buildah + apptainer.
 
 ## Установка
 
@@ -48,6 +65,7 @@ install -m755 target/release/appspec ~/.local/bin/
 | unzip | распаковка `.vsix` / `.zip` / `.oxt` в bundle |
 | tar | распаковка `.tar.gz` / `.tgz` в bundle |
 | zip | только для `cargo test` (генерация тестовых `.vsix`) |
+| uidmap, fuse-overlayfs, slirp4netns | опционально: rootless-настройка buildah |
 
 ### Релизные артефакты
 
@@ -59,9 +77,11 @@ install -m755 target/release/appspec ~/.local/bin/
 | `appspec-mcp-<ver>-linux-<arch>.tar.gz` | `appspec-mcp`, README, пример конфига |
 | `appspec-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec` (Alpine/musl) |
 | `appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec-mcp` (Alpine/musl) |
+| `appspec-<ver>.sif` (ручной workflow) | SIF со статическим musl-`appspec`, сборка в rootless buildah + apptainer |
 
 Glibc-сборки собираются для `x86_64`, `aarch64`, `riscv64`; статические
-musl-сборки — в Alpine для `x86_64` и `aarch64`.
+musl-сборки — в Alpine для `x86_64` и `aarch64`. SIF-артефакт собирается
+отдельным ручным workflow `.github/workflows/appspec-sif.yml` (см. ниже).
 
 ### Bash completion
 
@@ -163,18 +183,19 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 |---------|----------|
 | `gen SPEC` | Сгенерировать Dockerfile и run-скрипт |
 | `build SPEC [-f]` | gen + image build + SIF |
-| `run SPEC [--build]` | Запустить launcher; `--build` сначала пересобирает устаревший/отсутствующий SIF |
+| `run SPEC\|PKG [--from SRC] [--refresh] [--build]` | Запустить локальный spec/bundle или пакет из репозитория (pull/кэш/установленный launcher); принимает `appspec://CID[?=install]` |
 | `stop SPEC` | Остановить instance от `persist = true` (пакет или bundle) |
 | `all SPEC [-f]` | build + run |
 | `ps [--json] [--processes]` | Показать instance'ы и host-процессы |
 | `cache ls [--kind K] [--sort S] [--paths] [--json]` | Показать кеш |
 | `cache clean [--kind K] [--older-than D] [--name N] [--min-size S] [--dry-run] [--force]` | Очистить кеш |
 | `clean SPEC` | Удалить Dockerfile, launcher, SIF, tar, кэш |
-| `install SPEC` | Установить SIF + launcher + .desktop |
-| `uninstall SPEC` | Удалить всё из манифеста |
+| `search [Q] [--license L] [--arch A] [--vendor V] [--requires P] [--installed] [--show-installed] [--root REPO]` | Поиск пакетов в локальном/удалённом/федеративном репозитории |
+| `install SPEC\|PKG [--from SRC] [--user\|--global\|--custom]` | Установить SIF/bundle из локального спека или пакета репозитория |
+| `uninstall SPEC\|PKG [--user\|--global]` | Удалить установленные файлы/launcher |
 | `ipfs-publish SPEC` | Опубликовать SIF в IPFS |
 | `bundle {check,build,ls,add,remove,lock}` | Составные окружения |
-| `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,export-oci}` | Локальный / удалённый репозиторий SIF |
+| `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,pin,share,resolve,export-oci,ipfs,token,server,client,migrate-config}` | Локальный / удалённый репозиторий SIF и IPFS/IPNS-операции |
 | `completions <SHELL>` | Сгенерировать bash/zsh/fish/elvish/powershell-completion |
 | `mcp [ARGS]` | Запустить MCP-сервер (`appspec-mcp`) |
 | `site {init,build,check}` | Сгенерировать/проверить статическую витрину пакетов |
@@ -234,15 +255,16 @@ scope и запускает. Если у клиента нет локально�
 источников, он предупреждает, какие настройки нужны. У прошлых версий в
 истории версий есть обе кнопки.
 
-GitHub Pages деплоится job’ами `pages-build`/`pages` в `ci.yml`.
-Переменная окружения `APPSPEC_SITE_SOURCE` (путь, `http(s)://` или
-`ipns://`) задаёт источник; Pages переиспользует x86_64-бинарь `appspec`
-из job’а `build`. `pages-check` проверяет fixture на pull request без
-деплоя. `pages-build` деплоит только если `APPSPEC_SITE_SOURCE` указывает
-на рабочие данные; при пустом источнике или fixture он выполняет
-build+check, но пропускает upload/deploy и не публикует каталог с
-fixture-данными. Устаревший `.github/workflows/pages.yml` заменён
-отключённой заглушкой — старую копию на remote нужно удалить. Для `ipns://`/`ipfs://` задайте `APPSPEC_IPNS_GATEWAY` (или
+GitHub Pages деплоится при push job’ами `pages-build`/`pages` в `ci.yml`
+и обновляется отдельным workflow `.github/workflows/pages.yml` каждые 6
+часов (`schedule`) или вручную (`workflow_dispatch` с inputs `site_source`,
+`ipns_gateway`, `runtime_proxy`). Переменная `APPSPEC_SITE_SOURCE` (путь,
+`http(s)://`, `ipns://` или `ipfs://`) задаёт источник; Pages
+переиспользует x86_64-бинарь `appspec` в `ci.yml`, а `pages.yml` собирает
+`appspec` из исходников. `pages-check` проверяет fixture на pull request
+без деплоя. Deploy-jobs публикуют только если `APPSPEC_SITE_SOURCE`
+указывает на рабочие данные, и не загружают каталог с fixture-данными.
+Для `ipns://`/`ipfs://` задайте `APPSPEC_IPNS_GATEWAY` (или
 `--ipns-gateway`) — упорядоченный список raw gateway через запятую: первый
 имеет приоритет, поэтому локальный gateway при необходимости ставится
 первым. При недоступности или неверном ответе сборка/рантайм переходят к
@@ -251,6 +273,16 @@ fixture-данными. Устаревший `.github/workflows/pages.yml` за�
 
 См. [`docs/site.md`](docs/site.md) и
 [`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).
+
+### Релизный SIF-артефакт
+
+Отдельный ручной workflow `.github/workflows/appspec-sif.yml`
+(`workflow_dispatch`, опциональные inputs `ref`/`version`) собирает
+`appspec-<version>.sif` через `appspec build appspec.appspec` в rootless
+`buildah` + `apptainer`. Статический musl-бинарь `appspec` собирается
+внутри buildah; в artifact загружаются `dist/appspec-<version>.sif` и
+`.sha256`. Workflow не зависит от стабильного релизного `ci.yml`. Подробнее
+— [`docs/engines.md`](docs/engines.md).
 
 ## MCP-сервер
 
@@ -343,6 +375,9 @@ Dockerfile получает `FROM debian@sha256:…`, что фиксирует 
 | electron | Debian | 150-350 МБ | Electron/Chromium GUI (минимальный runtime) |
 | full | Debian | 400-800 МБ | fallback для нестандартных GUI |
 | full-xz | Debian | 400-800 МБ | full rootfs с `tar -xf` (gzip/xz/bzip2) |
+| deb-ldd | Debian | зависит | Qt/GTK GUI с добором через ldd |
+| rpm-ldd | RPM-based | зависит | RPM GUI с добором через ldd |
+| qt-static | Linux | зависит | статическая Qt-сборка |
 | appimage | Debian | зависит | AppImage + ldd (Qt/libpython) |
 | appimage-light | Debian | меньше | компактные AppImage-браузеры (ladybird/librewolf) |
 | static | Alpine | 30 МБ | статический бинарник + busybox |
@@ -508,7 +543,9 @@ Phase 1: **два независимых конфига**, оба вне reposit
 * **Server** (`repo-server.toml`) — один репозиторий: `[repo].root`,
   `[policy]`, `[signing]`, `[server]`, `[[server.tokens]]`, `[server.tls]`.
 * **Client** (`repos.toml`) — именованные профили источников:
-  `source = { path | url | ipfs }`, `token`, `trusted_keys`.
+  `source = { path | url | ipns }` (legacy-поле `ipfs` устарело),
+  опционально `sources` для федерации, `token`, `trusted_keys`,
+  `allow_unsigned`, `share`.
 
 Полный справочник — [`docs/repo-config.md`](docs/repo-config.md).
 
@@ -538,7 +575,8 @@ appspec repo init /srv/repo --config ~/.config/appspec/repo-server.toml
 appspec repo add pkg.sif
 appspec repo check [--deep]
 appspec repo gc [--dry-run] [--keep N]
-appspec repo search demo --config ~/.config/appspec/repo-server.toml
+appspec search demo --root /srv/repo
+appspec search --installed
 ```
 
 ### Токены (server-side)
@@ -595,18 +633,34 @@ appspec repo verify --pubkey pub.txt
 `signature`. Приватный ключ: `[signing].key` (server config) → `--key` →
 `$APPSPEC_SIGNING_KEY` → `~/.config/appspec/signing.key`.
 
-### IPFS (E6) и OCI (E8)
-
-Без изменений относительно v0.3.x:
+### IPFS/IPNS и OCI (E6/E8)
 
 ```sh
+# внешний kubo или встроенный offline blockstore ([ipfs] backend)
 appspec repo add --pin-ipfs pkg.sif
 appspec repo publish-index --pin
+appspec repo publish --ipns                # требует [ipfs].ipns_key
+appspec repo resolve --trace k51...       # отладка IPNS-резолва
 appspec repo pull pkg:1.0.0-1 --via ipfs
+appspec repo pull pkg:1.0.0-1 --from ipns://k51...
+appspec repo pull pkg:1.0.0-1 --from ipfs://<cid>   # raw или directory CID
 
+# встроенный backend, CARv1 и read-only loopback gateway
+appspec repo ipfs id
+appspec repo ipfs keygen appspec-corp
+appspec repo ipfs export-car repo.car
+appspec repo ipfs gateway --listen 127.0.0.1:8844
+
+# OCI
 appspec repo export-oci --registry ghcr.io/user appspec-index
 appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 ```
+
+Порядок резолва IPNS/IPFS: кэш → активный backend (внешний kubo или
+встроенный) → HTTP gateway'и из `APPSPEC_IPNS_GATEWAY` (упорядоченный
+список, первый приоритетнее) → проверка подписи → blob по `ipfs_cid` с
+проверкой sha256. Read-команды принимают несколько `--repo`/`--root` (или
+`[[repos.sources]]` профиля) и сливают федеративные индексы.
 
 ### Discovery
 
@@ -636,39 +690,41 @@ appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 | `APPSPEC_APPTAINER` | Бинарь `apptainer` (для моков) |
 | `APPSPEC_IPFS` | Бинарь `ipfs` (для моков) |
 | `APPSPEC_ORAS` | Бинарь `oras` (для моков) |
+| `APPSPEC_IPNS_GATEWAY` | Упорядоченный список HTTP IPNS/IPFS-gateway через запятую (алиас `APPSPEC_IPFS_GATEWAY`) |
+| `APPSPEC_IPNS_TIMEOUT` | Таймаут резолва IPNS в секундах (по умолчанию 30) |
+| `APPSPEC_IPNS_CACHE_TTL` / `APPSPEC_IPNS_NEGATIVE_TTL` | TTL кэша resolved CID / negative cache |
+| `APPSPEC_IPNS_CACHE_DIR` | Каталог кэша IPNS |
+| `APPSPEC_IPNS_LIFETIME` | Время жизни IPNS-записи (по умолчанию `8760h`) |
+| `APPSPEC_IPFS_BACKEND` | `external` (kubo) или `embedded` |
+| `APPSPEC_IPFS_STORE` | Каталог blockstore встроенного backend |
+| `APPSPEC_IPFS_NETWORK`, `APPSPEC_IPFS_PEERS` | Сеть embedded backend (`offline`/`http`) и allowlist HTTP-пиров |
+| `APPSPEC_IPFS_SHARE` | Клиентский seed: `on`/`off`/`ask` |
+| `APPSPEC_SITE_SOURCE`, `APPSPEC_IPNS_PROXY` | Источник витрины и прокси рантайма |
+| `APPSPEC_NO_ICON_FALLBACK`, `APPSPEC_ICON_BASE_URL` | Отключить/переопределить fallback-иконки theSVG |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_DATA_DIRS` | Стандартные XDG |
 ## Тесты
 
 ```sh
-cargo test --release                 # unit + integration
-cargo test --release --bin appspec   # только unit-тесты bin-крейта
-./scripts/smoke-e2e.sh               # e2e (auto: full если возможно, иначе mock)
-./scripts/smoke-e2e.sh --full        # требуются apptainer + build-engine
-./scripts/smoke-e2e.sh --mock        # без внешних зависимостей
+cargo test --release                       # unit + интеграционные тесты core
+cargo test --release --locked -p appspec-mcp  # MCP workspace-член
+cargo test --release --bin appspec         # только unit-тесты bin-крейта
+./scripts/smoke-e2e.sh                     # e2e (auto: full если возможно, иначе mock)
+./scripts/smoke-e2e.sh --full              # требуются apptainer + build-engine
+./scripts/smoke-e2e.sh --mock              # без внешних зависимостей
 ```
 
-Покрытие:
-- `tests/cli.rs` — CLI-обвязка (help, gen, ошибки спека);
-- `tests/repo_e1.rs` — init/add/ls/show/reindex/check/gc/search;
-- `tests/e3.rs` — bundle `source=repo` + `bundle lock`;
-- `tests/e4.rs` — HTTP server/client/push;
-- `tests/e5.rs` — ed25519 + JCS, fail-closed pull;
-- `tests/e6.rs` — IPFS (мок `ipfs`);
-- `tests/e7.rs` — `[dependencies]` + `base_digest`;
-- `tests/e8.rs` — OCI export (мок `oras`);
-- `tests/e9.rs` — `pull --from oci://` (мок `oras`);
-- `tests/e10.rs` — TLS для `repo serve`;
-- `tests/bundle_extensions.rs` — bundle extensions: подстановки `{file}`/`{target}`, распаковка `.vsix` в каталог (install не исполняется), `type = "file"` + `yes yes | …`, bind на `mount_dir`.
-
-Unit-тесты внутри `src/bundle/loader.rs`, `src/bundle/model.rs`,
-`src/bundle/codegen.rs` (`cargo test --release --bin appspec`):
-
-- `prepare_vsix_extracts_to_dir` — `.vsix` распаковывается в каталог `<id>-<ver>/`, исходник не трогается;
-- `prepare_vsix_idempotent_with_same_fingerprint` — повторный build по тому же fingerprint — no-op;
-- `prepare_vsix_refreshes_dir_when_fingerprint_differs` — при смене fingerprint каталог пересоздаётся;
-- `prepare_file_skips_copy_when_src_equals_target` — для `type = "file"` через URL/CID копирование «в себя» не происходит (регресс `copy → copy: ENOENT`);
-- `rel_path_*` — basename для vsix/file/archive;
-- `install_command_substitutes_*` — подстановка `{file}`/`{target}`/`{name}`/`{id}`/`{version}` в install-команду.
+Покрытие включает:
+- `tests/cli.rs`, `tests/*.rs` (repo e1/e3–e10, bundles, extensions) —
+  CLI, репозиторий, подписи/TLS, bundles, IPFS/OCI-моки;
+- `tests/ipns.rs`, `tests/ipfs_embedded.rs`, `tests/repo_pin.rs`,
+  `tests/repo_share.rs`, `tests/repo_directory.rs`, `tests/repo_federation.rs`
+  — IPNS resolve/кэш, встроенный blockstore/HTTP-пиры/gateway, CAR, share,
+  directory CID и федерация индексов;
+- `tests/site_*.rs`, `tests/scheme_install.rs` — сборка/рантайм витрины,
+  fallback gateway'ей, i18n, ленты, `appspec://CID[?=install]`;
+- unit-тесты в `src/bundle/loader.rs`, `src/bundle/model.rs`,
+  `src/bundle/codegen.rs`, `src/site/*`, `src/main.rs` — bundles, шаблоны,
+  конфиг, разбор URI и вспомогательная логика.
 
 ## Документация
 
@@ -678,14 +734,11 @@ Unit-тесты внутри `src/bundle/loader.rs`, `src/bundle/model.rs`,
 - [`docs/site.md`](docs/site.md) — статическая витрина пакетов.
 - [`docs/bundles.md`](docs/bundles.md) — составные окружения.
 - [`docs/macros.md`](docs/macros.md) — макросы.
-- [`docs/engines.md`](docs/engines.md) — buildah/podman/docker.
+- [`docs/engines.md`](docs/engines.md) — buildah/podman/docker и сборка релизного SIF.
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) — типичные проблемы.
-- [`docs/repo.md`](docs/repo.md) — локальный и удалённый репозиторий SIF.
-- [`docs/roadmap.md`](docs/roadmap.md) — оставшиеся задачи: TUI, мониторинг, встроенный IPFS, изоляция сети, overlay-сети.
-
-## Лицензия
-
-GPL-2.0-or-later. See [LICENSE](LICENSE) for the full text.
+- [`docs/repo-config.md`](docs/repo-config.md) — справочник `repo-server.toml` / `repos.toml`.
+- [`docs/repo.md`](docs/repo.md) — локальный/удалённый репозиторий SIF, IPFS/IPNS, федерация.
+- [`docs/roadmap.md`](docs/roadmap.md) — текущий статус и оставшиеся задачи.
 
 ## IPNS (mutable-имя репозитория)
 
@@ -702,6 +755,10 @@ appspec repo pull pkg:1.0.0-1 --from ipns://k51...
 appspec repo pull pkg:1.0.0-1 --profile corp
 ```
 
-Конфигурация (`[ipfs].ipns_key`, `source.ipns`), latency и fail-closed
-семантика — см. [`docs/repo.md`](docs/repo.md) и
-[`docs/repo-config.md`](docs/repo-config.md).
+Конфигурация (`[ipfs].ipns_key`, `source.ipns`), список gateway'ей
+(`APPSPEC_IPNS_GATEWAY`), latency и fail-closed семантика — см.
+[`docs/repo.md`](docs/repo.md) и [`docs/repo-config.md`](docs/repo-config.md).
+
+## Лицензия
+
+GPL-2.0-or-later. См. [LICENSE](LICENSE) для полного текста.

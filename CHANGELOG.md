@@ -5,7 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.50] - 2027-01-01
+
+### Changed
+
+- **Documentation and README audit.** README/README_ru were updated for the
+  current feature set (storefront and `appspec://CID` Start/Install scheme,
+  `appspec site` workflows, embedded IPFS/IPNS backend and gateway fallback,
+  repository federation, `search`/`install`, MCP, and the manual release SIF
+  workflow). License sections were moved to the very end of both READMEs.
+  `docs/repo.md`, `docs/repo-config.md`, `docs/spec.md`, `docs/roadmap.md`
+  and `openspec/project.md` were synchronized with the current CLI/features
+  and version `0.6.50`.
+
 ## [0.6.49] - 2026-12-30
+
+### Added
+
+- **Manual CI for the release `appspec-<version>.sif` artifact.** New
+  separate workflow `.github/workflows/appspec-sif.yml`
+  (`workflow_dispatch`, optional `ref`/`version` inputs) bootstraps a host
+  `appspec`, installs rootless `buildah` + `apptainer`, then runs
+  `appspec build appspec.appspec` with `APPSPEC_ENGINE=buildah` and
+  `BUILDAH_ISOLATION=chroot`. The spec
+  (`appspec.appspec` + `templates/Dockerfile.appspec.j2`) compiles a static
+  musl `appspec` inside `rust:alpine`, packages it into a scratch SIF, checks
+  labels/startup via `apptainer`, and uploads
+  `dist/appspec-<version>.sif` with sha256. The workflow is independent of
+  `ci.yml` and does not affect the stable release pipeline.
 
 ### Fixed
 
@@ -31,6 +58,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CID Start/Install fetch through client gateways.** `appspec://<cid>` now
   tries `ipfs cat` and then the client's ordered HTTP gateways, so
   Start/Install-by-CID work even when the local IPFS CLI is unavailable.
+
+### Changed
+
+- **Separate scheduled/manual storefront workflow.** The scheduled storefront
+  refresh was removed from `ci.yml` (no more 2-hour `schedule` run) and moved
+  to `.github/workflows/pages.yml`, which runs every 6 hours
+  (`cron: '17 */6 * * *'`) and supports manual `workflow_dispatch` with
+  `site_source`, `ipns_gateway` and `runtime_proxy` inputs. It builds
+  `appspec` from source, generates the storefront, refuses fixture data and
+  deploys GitHub Pages. `ci.yml` keeps PR `pages-check` and push
+  `pages-build`/`pages` deployment.
 
 ## [0.6.48] - 2026-12-27
 

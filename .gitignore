@@ -16,3 +16,9 @@ examples/icons/*
 *.bak
 *.bak.*
 project.txt
+/appspec-*.sif
+/appspec.tar
+/Dockerfile.appspec
+/run.appspec.sh
+/.appspec.startscript
+/.appspec.sandbox.tmp

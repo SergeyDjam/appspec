@@ -10,7 +10,14 @@
 |------|-----|--------------|----------|
 | name | string | да | Имя приложения. Используется как имя instance, имя SIF |
 | version | string | да | Версия. Доступна в URL через {version} |
-| description | string | нет | Попадает в .desktop как Comment= |
+| release | string | нет | RPM-style release (по умолчанию `1`) |
+| epoch | u32 | нет | RPM-style epoch (по умолчанию `0`) |
+| summary | string | нет | Краткое описание (SIF labels, метаданные repo) |
+| description | string | нет | Описание; попадает в .desktop как Comment= и в метаданные |
+| license | string | нет | SPDX-лицензия пакета (SIF labels, метаданные repo) |
+| url | string | нет | Домашняя страница проекта |
+| vendor | string | нет | Издатель/вендор |
+| packager | string | нет | Сборщик пакета |
 | bin | string | нет | Имя бинарника. По умолчанию = name |
 
 ## build
@@ -18,6 +25,7 @@
 | Ключ | Тип | Default | Описание |
 |------|-----|---------|----------|
 | base | string | debian:trixie | Базовый образ. Короткие имена квалифицируются |
+| base_digest | string | — | `sha256:<64 hex>`; заменяет тег base на `repo@digest` |
 | arch | string | amd64 | Архитектура. {arch} в URL |
 | tools | [string] | ca-certificates, wget, dpkg-dev, binutils, patchelf | Пакеты в builder |
 | template | string | по source.type | Имя шаблона |
@@ -31,7 +39,7 @@
 
 | Ключ | Тип | Описание |
 |------|-----|----------|
-| type | string | deb, rpm, tar, tgz, binary, пустая строка |
+| type | string | deb, rpm, tar, tgz, binary, appimage, пустая строка |
 | url | string | URL источника. Поддерживает {name}, {version}, {arch} |
 | extract_to | path | Куда распаковывать tar. Default: /opt |
 | strip_components | u32 | --strip-components |

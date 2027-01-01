@@ -25,8 +25,23 @@ OCI export.
 - **Local SIF repository (`appspec repo`):** content-addressed blobs,
   RPM-style metadata, search, sign/verify (ed25519), HTTP server,
   push/pull, IPFS pin/pull, OCI export via `oras`.
-- **Custom templates:** lookup in 6 places with a predictable priority.
+- **Custom templates:** lookup in places with a predictable priority.
 - **Shell completions:** bash, zsh, fish, elvish, powershell.
+- **Storefront (`appspec site`):** static catalog with RSS/Atom, i18n,
+  theSVG icons, runtime refresh, ordered IPFS/IPNS gateway fallback, and
+  `appspec://CID` / `appspec://CID?=install` Start/Install actions.
+- **MCP server (`appspec-mcp`):** workspace member behind `appspec mcp`,
+  stdio/Streamable HTTP transports, config and skills.
+- **IPFS/IPNS and federation:** external kubo or embedded offline backend
+  (`repo ipfs ...`, CARv1 import/export, loopback gateway), IPv4/IPv6/IPNS
+  gateways, signed `index.json`, URL/IPFS/IPNS/OCI sources and federated
+  read commands via repeated `--repo` / profile `sources`.
+- **Package search and lifecycle:** `appspec search` (filters, `--installed`),
+  `appspec run <package>` with pull/cache/installed launcher, `appspec install`
+  and `appspec uninstall` with user/global scopes and `.desktop` integration.
+- **Release SIF artifact:** manual `.github/workflows/appspec-sif.yml`
+  builds `appspec-<version>.sif` via `appspec build appspec.appspec` in
+  rootless buildah + apptainer.
 
 ## Installation
 
@@ -49,6 +64,7 @@ Runtime dependencies:
 | unzip | unpack `.vsix` / `.zip` / `.oxt` in bundles |
 | tar | unpack `.tar.gz` / `.tgz` in bundles |
 | zip | only for `cargo test` (generating test `.vsix`) |
+| uidmap, fuse-overlayfs, slirp4netns | optional: rootless buildah setup |
 
 ### Release artifacts
 
@@ -60,9 +76,12 @@ GitHub Releases publish prebuilt tarballs with `.sha256` checksums:
 | `appspec-mcp-<ver>-linux-<arch>.tar.gz` | `appspec-mcp`, README, example config |
 | `appspec-<ver>-linux-musl-<arch>.tar.gz` | statically linked `appspec` (Alpine/musl) |
 | `appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` | statically linked `appspec-mcp` (Alpine/musl) |
+| `appspec-<ver>.sif` (manual workflow) | SIF with static musl `appspec`, built in rootless buildah + apptainer |
 
 Glibc artifacts are built for `x86_64`, `aarch64`, `riscv64`; static musl
-artifacts are built in Alpine for `x86_64` and `aarch64`.
+artifacts are built in Alpine for `x86_64` and `aarch64`. The SIF artifact
+is produced by the separate manual workflow `.github/workflows/appspec-sif.yml`
+(see below).
 
 ### Bash completion
 
@@ -165,18 +184,19 @@ See [`docs/repo.md`](docs/repo.md) for details.
 |---------|-------------|
 | `gen SPEC` | Generate Dockerfile and run script |
 | `build SPEC [-f]` | gen + image build + SIF |
-| `run SPEC [--build]` | Run launcher; `--build` rebuilds a stale/missing SIF first |
+| `run SPEC\|PKG [--from SRC] [--refresh] [--build]` | Run a local spec/bundle or a repository package (pull/cache/installed launcher); accepts `appspec://CID[?=install]` |
 | `stop SPEC` | Stop instance left by `persist = true` (package or bundle) |
 | `all SPEC [-f]` | build + run |
 | `ps [--json] [--processes]` | Show running Apptainer instances and host processes |
 | `cache ls [--kind K] [--sort S] [--paths] [--json]` | List cache entries |
 | `cache clean [--kind K] [--older-than D] [--name N] [--min-size S] [--dry-run] [--force]` | Remove cache entries |
 | `clean SPEC` | Remove Dockerfile, launcher, SIF, tar, cache |
-| `install SPEC` | Install SIF + launcher + .desktop |
-| `uninstall SPEC` | Remove everything from the manifest |
+| `search [Q] [--license L] [--arch A] [--vendor V] [--requires P] [--installed] [--show-installed] [--root REPO]` | Search packages in local/remote/federated repositories |
+| `install SPEC\|PKG [--from SRC] [--user\|--global\|--custom]` | Install SIF/bundle from a local spec or repository package |
+| `uninstall SPEC\|PKG [--user\|--global]` | Remove installed package files/launcher |
 | `ipfs-publish SPEC` | Publish SIF to IPFS |
 | `bundle {check,build,ls,add,remove,lock}` | Composable environments |
-| `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,export-oci}` | Local / remote SIF repository |
+| `repo {init,add,ls,show,reindex,check,gc,search,sign,verify,serve,push,pull,publish-index,pin,share,resolve,export-oci,ipfs,token,server,client,migrate-config}` | Local / remote SIF repository and IPFS/IPNS operations |
 | `completions <SHELL>` | Generate bash/zsh/fish/elvish/powershell completion |
 | `mcp [ARGS]` | Run the MCP server (`appspec-mcp`) |
 | `site {init,build,check}` | Generate/check a static package storefront |
@@ -236,15 +256,16 @@ and launches it (warning with setup hints if no local IPFS/gateways/sources
 can resolve the CID). Past versions in the version history have both actions
 too.
 
-GitHub Pages is deployed by the `pages-build`/`pages` jobs in `ci.yml`.
-Set the environment variable `APPSPEC_SITE_SOURCE` (path, `http(s)://` or
-`ipns://`); Pages reuses the x86_64 `appspec` artifact from the `build` job.
-`pages-check` validates the fixture on pull requests without deploying.
-`pages-build` only deploys when `APPSPEC_SITE_SOURCE` points to working data;
-with an empty/fixture source it runs build+check but skips the upload/deploy,
-and it refuses to upload a catalog that still contains fixture data. The
-legacy `.github/workflows/pages.yml` is a disabled placeholder; remove any
-older copy on the remote.
+GitHub Pages is deployed on push by `pages-build`/`pages` in `ci.yml` and
+refreshed by the separate `.github/workflows/pages.yml` workflow every 6
+hours (`schedule`) or manually (`workflow_dispatch` with `site_source`,
+`ipns_gateway` and `runtime_proxy` inputs). Set `APPSPEC_SITE_SOURCE` (path,
+`http(s)://`, `ipns://` or `ipfs://`) and `APPSPEC_IPNS_GATEWAY` as needed;
+Pages reuses the x86_64 `appspec` artifact in `ci.yml` and builds `appspec`
+from source in `pages.yml`. `pages-check` validates the fixture on pull
+requests without deploying. Deploy jobs only publish when
+`APPSPEC_SITE_SOURCE` points to working data and refuse a catalog that still
+contains fixture data.
 For `ipns://`/`ipfs://` set `APPSPEC_IPNS_GATEWAY` (or `--ipns-gateway`) to
 an ordered comma-separated list of raw gateways; the first entry has
 priority, so put a local gateway first if needed. Invalid or unavailable
@@ -254,6 +275,16 @@ clients).
 
 See [`docs/site.md`](docs/site.md) and
 [`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).
+
+### Release SIF artifact
+
+A separate manual workflow `.github/workflows/appspec-sif.yml`
+(`workflow_dispatch`, optional `ref`/`version` inputs) builds
+`appspec-<version>.sif` via `appspec build appspec.appspec` in rootless
+`buildah` + `apptainer`. It compiles the static musl `appspec` inside the
+build, uploads `dist/appspec-<version>.sif` and its `.sha256`, and is
+independent of the stable release pipeline in `ci.yml`. See
+[`docs/engines.md`](docs/engines.md).
 
 ## MCP server
 
@@ -346,6 +377,9 @@ Full reference — in [`docs/spec.md`](docs/spec.md) (Russian).
 | electron | Debian | 150-350 MB | Electron/Chromium GUI (minimal runtime) |
 | full | Debian | 400-800 MB | fallback for non-standard GUI |
 | full-xz | Debian | 400-800 MB | full rootfs with `tar -xf` (gzip/xz/bzip2) |
+| deb-ldd | Debian | depends | Qt/GTK GUI with ldd collection |
+| rpm-ldd | RPM-based | depends | RPM GUI with ldd collection |
+| qt-static | Linux | depends | static Qt build |
 | appimage | Debian | depends | AppImage + ldd (Qt/libpython) |
 | appimage-light | Debian | smaller | compact AppImage browsers (ladybird/librewolf) |
 | static | Alpine | 30 MB | static binary + busybox |
@@ -506,7 +540,9 @@ Phase 1: **two independent configs**, both outside the repository root.
 * **Server** (`repo-server.toml`) — one repository: `[repo].root`,
   `[policy]`, `[signing]`, `[server]`, `[[server.tokens]]`, `[server.tls]`.
 * **Client** (`repos.toml`) — named source profiles:
-  `source = { path | url | ipfs }`, `token`, `trusted_keys`.
+  `source = { path | url | ipns }` (legacy `ipfs` field is deprecated),
+  optional `sources` for federation, `token`, `trusted_keys`,
+  `allow_unsigned`, `share`.
 
 Full reference — [`docs/repo-config.md`](docs/repo-config.md).
 
@@ -536,7 +572,8 @@ appspec repo init /srv/repo --config ~/.config/appspec/repo-server.toml
 appspec repo add pkg.sif
 appspec repo check [--deep]
 appspec repo gc [--dry-run] [--keep N]
-appspec repo search demo --config ~/.config/appspec/repo-server.toml
+appspec search demo --root /srv/repo
+appspec search --installed
 ```
 
 ### Tokens (server-side)
@@ -593,18 +630,34 @@ Scheme: ed25519 over JCS canonicalisation (RFC 8785) of `index.json`
 without the `signature` field. Private key: `[signing].key` (server config)
 → `--key` → `$APPSPEC_SIGNING_KEY` → `~/.config/appspec/signing.key`.
 
-### IPFS (E6) and OCI (E8)
-
-Unchanged from v0.3.x:
+### IPFS/IPNS and OCI (E6/E8)
 
 ```sh
+# external kubo or embedded offline blockstore ([ipfs] backend)
 appspec repo add --pin-ipfs pkg.sif
 appspec repo publish-index --pin
+appspec repo publish --ipns                # requires [ipfs].ipns_key
+appspec repo resolve --trace k51...       # debug IPNS resolution
 appspec repo pull pkg:1.0.0-1 --via ipfs
+appspec repo pull pkg:1.0.0-1 --from ipns://k51...
+appspec repo pull pkg:1.0.0-1 --from ipfs://<cid>   # raw or directory CID
 
+# embedded backend, CARv1 and read-only loopback gateway
+appspec repo ipfs id
+appspec repo ipfs keygen appspec-corp
+appspec repo ipfs export-car repo.car
+appspec repo ipfs gateway --listen 127.0.0.1:8844
+
+# OCI
 appspec repo export-oci --registry ghcr.io/user appspec-index
 appspec repo pull pkg:1.0.0-1 --from oci://ghcr.io/user/appspec-index:latest
 ```
+
+Resolution order for IPNS/IPFS: cache → active backend (external kubo or
+embedded) → HTTP gateways from `APPSPEC_IPNS_GATEWAY` (ordered, first has
+priority) → signature check → `ipfs_cid` blob with sha256 verification.
+Read commands accept multiple `--repo`/`--root` flags (or profile
+`[[repos.sources]]`) and merge federated indexes.
 
 ### Discovery
 
@@ -634,39 +687,41 @@ becomes the "current repository".
 | `APPSPEC_APPTAINER` | `apptainer` binary (for mocks) |
 | `APPSPEC_IPFS` | `ipfs` binary (for mocks) |
 | `APPSPEC_ORAS` | `oras` binary (for mocks) |
+| `APPSPEC_IPNS_GATEWAY` | Ordered comma-separated HTTP IPNS/IPFS gateways (alias `APPSPEC_IPFS_GATEWAY`) |
+| `APPSPEC_IPNS_TIMEOUT` | IPNS resolve timeout seconds (default 30) |
+| `APPSPEC_IPNS_CACHE_TTL` / `APPSPEC_IPNS_NEGATIVE_TTL` | Resolved-CID cache / negative cache TTL seconds |
+| `APPSPEC_IPNS_CACHE_DIR` | IPNS cache directory |
+| `APPSPEC_IPNS_LIFETIME` | IPNS record lifetime (default `8760h`) |
+| `APPSPEC_IPFS_BACKEND` | `external` (kubo) or `embedded` |
+| `APPSPEC_IPFS_STORE` | Embedded blockstore directory |
+| `APPSPEC_IPFS_NETWORK`, `APPSPEC_IPFS_PEERS` | Embedded backend network (`offline`/`http`) and HTTP peer allowlist |
+| `APPSPEC_IPFS_SHARE` | Client seed mode: `on`/`off`/`ask` |
+| `APPSPEC_SITE_SOURCE`, `APPSPEC_IPNS_PROXY` | Storefront source and runtime proxy override |
+| `APPSPEC_NO_ICON_FALLBACK`, `APPSPEC_ICON_BASE_URL` | Disable or override theSVG icon fallback |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_DATA_DIRS` | Standard XDG |
 ## Tests
 
 ```sh
-cargo test --release                 # unit + integration
-cargo test --release --bin appspec   # only unit tests of the bin crate
-./scripts/smoke-e2e.sh               # e2e (auto: full if possible, else mock)
-./scripts/smoke-e2e.sh --full        # requires apptainer + build-engine
-./scripts/smoke-e2e.sh --mock        # no external dependencies
+cargo test --release                       # core unit + integration tests
+cargo test --release --locked -p appspec-mcp  # MCP workspace member
+cargo test --release --bin appspec         # only unit tests of the bin crate
+./scripts/smoke-e2e.sh                     # e2e (auto: full if possible, else mock)
+./scripts/smoke-e2e.sh --full              # requires apptainer + build-engine
+./scripts/smoke-e2e.sh --mock              # no external dependencies
 ```
 
-Coverage:
-- `tests/cli.rs` — CLI wrapper (help, gen, spec errors);
-- `tests/repo_e1.rs` — init/add/ls/show/reindex/check/gc/search;
-- `tests/e3.rs` — bundle `source=repo` + `bundle lock`;
-- `tests/e4.rs` — HTTP server/client/push;
-- `tests/e5.rs` — ed25519 + JCS, fail-closed pull;
-- `tests/e6.rs` — IPFS (mock `ipfs`);
-- `tests/e7.rs` — `[dependencies]` + `base_digest`;
-- `tests/e8.rs` — OCI export (mock `oras`);
-- `tests/e9.rs` — `pull --from oci://` (mock `oras`);
-- `tests/e10.rs` — TLS for `repo serve`;
-- `tests/bundle_extensions.rs` — bundle extensions: `{file}`/`{target}` substitution, `.vsix` unpacking into a directory (install not executed), `type = "file"` + `yes yes | …`, bind to `mount_dir`.
-
-Unit tests inside `src/bundle/loader.rs`, `src/bundle/model.rs`,
-`src/bundle/codegen.rs` (run with `cargo test --release --bin appspec`):
-
-- `prepare_vsix_extracts_to_dir` — `.vsix` is unpacked into `<id>-<ver>/`, source is untouched;
-- `prepare_vsix_idempotent_with_same_fingerprint` — repeated build with same fingerprint is a no-op;
-- `prepare_vsix_refreshes_dir_when_fingerprint_differs` — directory is recreated when fingerprint changes;
-- `prepare_file_skips_copy_when_src_equals_target` — for `type = "file"` via URL/CID, no copy-in-place (regression `copy → copy: ENOENT`);
-- `rel_path_*` — basename for vsix/file/archive;
-- `install_command_substitutes_*` — placeholders `{file}`/`{target}`/`{name}`/`{id}`/`{version}` in the install command.
+Coverage includes:
+- `tests/cli.rs`, `tests/*.rs` (repo e1/e3–e10, bundles, extensions) —
+  CLI, repository, signing/TLS, bundles, IPFS/OCI mocks;
+- `tests/ipns.rs`, `tests/ipfs_embedded.rs`, `tests/repo_pin.rs`,
+  `tests/repo_share.rs`, `tests/repo_directory.rs`, `tests/repo_federation.rs`
+  — IPNS resolution/cache, embedded blockstore/HTTP peers/gateway, CAR,
+  sharing, directory CID and index federation;
+- `tests/site_*.rs`, `tests/scheme_install.rs` — storefront build/runtime,
+  gateway fallback, i18n, feeds, `appspec://CID[?=install]` flows;
+- unit tests in `src/bundle/loader.rs`, `src/bundle/model.rs`,
+  `src/bundle/codegen.rs`, `src/site/*`, `src/main.rs` — bundles, template
+  rendering, config, URI parsing and helper logic.
 
 ## Documentation
 
@@ -676,14 +731,11 @@ Unit tests inside `src/bundle/loader.rs`, `src/bundle/model.rs`,
 - [`docs/site.md`](docs/site.md) — static package storefront (Russian).
 - [`docs/bundles.md`](docs/bundles.md) — composite environments (Russian).
 - [`docs/macros.md`](docs/macros.md) — macros (Russian).
-- [`docs/engines.md`](docs/engines.md) — buildah/podman/docker (Russian).
+- [`docs/engines.md`](docs/engines.md) — buildah/podman/docker and release SIF build (Russian).
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) — common problems (Russian).
-- [`docs/repo.md`](docs/repo.md) — local and remote SIF repository (Russian).
-- [`docs/roadmap.md`](docs/roadmap.md) — remaining work: TUI, monitoring, embedded IPFS, network isolation, overlay networks (Russian).
-
-## License
-
-GPL-2.0-or-later. See [LICENSE](LICENSE) for the full text.
+- [`docs/repo-config.md`](docs/repo-config.md) — `repo-server.toml` / `repos.toml` reference (Russian).
+- [`docs/repo.md`](docs/repo.md) — local/remote SIF repository, IPFS/IPNS, federation (Russian).
+- [`docs/roadmap.md`](docs/roadmap.md) — current status and remaining work (Russian).
 
 ## IPNS (mutable repository name)
 
@@ -700,6 +752,10 @@ appspec repo pull pkg:1.0.0-1 --from ipns://k51...
 appspec repo pull pkg:1.0.0-1 --profile corp
 ```
 
-For configuration (`[ipfs].ipns_key`, `source.ipns`), latency and
-fail-closed semantics see [`docs/repo.md`](docs/repo.md) and
-[`docs/repo-config.md`](docs/repo-config.md).
+For configuration (`[ipfs].ipns_key`, `source.ipns`), gateway list
+(`APPSPEC_IPNS_GATEWAY`), latency and fail-closed semantics see
+[`docs/repo.md`](docs/repo.md) and [`docs/repo-config.md`](docs/repo-config.md).
+
+## License
+
+GPL-2.0-or-later. See [LICENSE](LICENSE) for the full text.

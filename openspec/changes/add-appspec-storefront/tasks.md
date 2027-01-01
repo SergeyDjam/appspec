@@ -146,8 +146,8 @@
       strawberry/ghidra + атрибуция.
 - [x] Runtime: прокси `[runtime] proxy` / `APPSPEC_IPNS_PROXY`, фильтрация
       mixed content, обновление карточек и страницы пакета.
-- [x] Pages CI: `pages-check`, запрет fixture-деплоя, `pages-refresh` по
-      расписанию, отключённая заглушка `pages.yml`.
+- [x] Pages CI: `pages-check`, запрет fixture-деплоя, отдельный `pages.yml`
+      по расписанию (каждые 6 часов) и с ручным запуском.
 - [x] Релизные артефакты `appspec-mcp` (glibc и static musl) и `appspec`
       (static musl) — 0.6.42.
 

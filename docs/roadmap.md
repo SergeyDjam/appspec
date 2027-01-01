@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2026-12-30**, appspec **0.6.49**.
+Актуально на **2027-01-01**, appspec **0.6.50**.
 
 Приоритеты:
 
@@ -72,7 +72,15 @@
 - 0.6.49: ссылки схемы содержат только CID и действие; установка по CID
   использует локальный репозиторий/настроенные источники и IPFS/gateway'и
   клиента, при их отсутствии выводит подсказку по настройке; ошибки
-  источника показываются вместо «package not found».
+  источника показываются вместо «package not found»; обновление витрины
+  вынесено в отдельный workflow `pages.yml` по расписанию каждые 6 часов и
+  с ручным запуском; отдельный ручной workflow `appspec-sif.yml` собирает
+  релизный `appspec-<version>.sif` через `appspec` в rootless
+  buildah+apptainer.
+- 0.6.50: актуализированы README (en/ru) и документация (`docs/repo.md`,
+  `docs/repo-config.md`, `docs/spec.md`); разделы о лицензии перенесены в
+  конец README; версия синхронизирована в Cargo.toml/Cargo.lock/
+  appspec.appspec.
 
 ## Осталось из прежнего плана
 
@@ -108,7 +116,6 @@
 - Storefront: T8 — дополнительные языки и внешняя тема `--theme`
   (RSS/Atom уже реализованы в 0.6.39); обновление полного Markdown-описания
   из `meta.json`/каталога в рантайме (`RT-2`) — сейчас только пересборкой.
-- Обновить `docs/repo.md` (устаревшие «76 тестов», «HTTP only»).
 - Обновить/архивировать `SUMMARY_AND_ROADMAP.md`, `appspec-latest-files.tar.gz`.
 - CI: mock-smoke и nightly `--full` с apptainer/buildah.
 
@@ -157,8 +164,8 @@
   пинится в локальном kubo (`ipfs pin add` / `add --pin`) и анонсируется
   (`ipfs routing provide`); `repo share PKG:VER` — клиентский кэш, не
   публикация в репозиторий (публикация — только админ репо).
-- Site: список IPNS-gateway с fallback, mixed-content/прокси, `pages-refresh`
-  по расписанию.
+- Site: список IPNS-gateway с fallback, mixed-content/прокси, отдельный
+  `pages.yml` по расписанию (6ч) и с ручным запуском.
 - Overlay-сети (Yggdrasil/Mycelium): клиентские схемы `ygg://`/`yggdrasil://`/
   `mycelium://` в `--from`, `--repo`, профилях и `$APPSPEC_REPO`; IPv6 HTTP
   клиент (скобочный хост); `repo serve --listen ygg://[addr]:port`; overlay-

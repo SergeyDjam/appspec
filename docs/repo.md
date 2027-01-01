@@ -29,7 +29,8 @@ Phase 1: server и client config **разделены** и живут вне rep
 * `repo-server.toml` — один репозиторий: `[repo].root`, `[policy]`,
   `[signing]`, `[server]`, `[[server.tokens]]`, `[server.tls]`.
 * `repos.toml` — именованные профили источников:
-  `source = { path | url | ipfs }`, `token`, `trusted_keys`.
+  `source = { path | url | ipns }` (legacy `ipfs` устарел), опционально
+  `sources` для федерации, `token`, `trusted_keys`, `allow_unsigned`, `share`.
 
 Полный справочник — [`docs/repo-config.md`](repo-config.md).
 
@@ -42,7 +43,7 @@ Repository root — **data-only** (`index.json`, `blobs/`, `packages/`,
 | Флаг | Где | Что |
 |---|---|---|
 | `--config PATH`, `-c PATH` | `serve`, `sign`, `pull`, `publish-index`, `export-oci`, `token *`, `server init`, `migrate-config`, `init` | Путь к `repo-server.toml` (alias: `--server-config`) |
-| `--profile NAME` | `pull`, `push` | Профиль из `repos.toml` |
+| `--profile NAME` | `pull`, `push`, `run`, `install` | Профиль из `repos.toml` |
 | `--client-config PATH` | `client init`, `client ls` | Путь к `repos.toml` |
 | `--root PATH` | локальные команды | Переопределяет `[repo].root` |
 
@@ -54,7 +55,7 @@ Repository root — **data-only** (`index.json`, `blobs/`, `packages/`,
 | `repo token ls [--config PATH]` | Список (sha256-префиксы) |
 | `repo token check NAME (--value \| --file \| stdin) [--config PATH]` | Exit 0/1 |
 | `repo token rm NAME [--config PATH]` | Удалить |
-| `repo client init --profile N (--source-path P \| --source-url U) [--token-env VAR] [--token-file P] [--default]` | Создать профиль |
+| `repo client init --profile N (--source-path P \| --source-url U \| --source-ipns NAME) [--token-env VAR] [--token-file P] [--default]` | Создать профиль (ipns можно комбинировать с url для fallback) |
 | `repo client ls [--json]` | Список профилей |
 | `repo server init --root PATH [--config PATH]` | Создать server config |
 | `repo migrate-config <root> [--config PATH]` | Legacy → `repo-server.toml` |
@@ -64,7 +65,6 @@ Repository root — **data-only** (`index.json`, `blobs/`, `packages/`,
 
 ```
 <root>/
-├── config.toml
 ├── index.json              # кэш каталога (BTreeMap → детерминированный JSON)
 ├── index/.keep             # forward-compat для шардирования (v2)
 ├── blobs/sha256/<ab>/<…>   # content-addressed SIF'ы (immutable)
@@ -107,7 +107,11 @@ appspec repo init [PATH] [--name NAME] [--description TEXT] [--token NAME]
 | `repo reindex` | Пересобрать index.json из packages/ (идемпотентно) |
 | `repo check [--deep]` | Проверить целостность (sha256 blob'ов, spec) |
 | `repo gc [--dry-run] [--keep N]` | Удалить unreferenced blob'ы |
-| `search [Q] [--license L] [--arch A] [--vendor V] [--requires P]` | Поиск (`repo search` — deprecated alias) |
+| `search [Q] [--license L] [--arch A] [--vendor V] [--requires P] [--installed] [--show-installed] [--root REPO]…` | Поиск по локальным/удалённым/федеративным источникам (`repo search` — deprecated alias) |
+| `repo pin [--dht]` | Пиннить блобы в IPFS и заполнить отсутствующие `ipfs_cid` |
+| `repo share PKG:VER` | Сделать локальный пакет доступным через kubo/IPFS (pin + provide) |
+| `repo resolve NAME [--trace] [--timeout-secs N]` | Резолв IPNS-имени в index CID (отладка) |
+| `repo ipfs {id,gc,keygen,export-car,import-car,gateway}` | Встроенный offline IPFS backend и read-only gateway |
 
 `repo add` идемпотентен по ключу `(name, version, release, epoch, arch)`.
 `--release-suffix N` даёт `release = "<original>.N"` (например `1.2`).
@@ -187,8 +191,9 @@ appspec repo pull pkg:1.0.0-1 --from ipfs://<index-cid>
 **требует** валидную подпись `index.json`. `--allow-unsigned` — единственный
 способ обойти (с warning'ом).
 
-Только `http://`. Для `https://` — reverse proxy (nginx/caddy). TLS-конфиг
-`[server.tls]` в `config.toml` парсится, но не используется.
+HTTP-клиент repo (`pull`/`push`/read-команды) работает с `http://`
+(для `https://` — reverse proxy nginx/caddy). Сервер `repo serve` умеет
+TLS через `[server.tls]` (`cert`/`key`, rustls) и печатает схему `https://`.
 
 ### IPFS
 
@@ -363,9 +368,12 @@ spec_sha256 = "a1b2c3…"
 | `APPSPEC_REPO_SERVER_CONFIG` | Путь к `repo-server.toml` (после `--config`) |
 | `APPSPEC_REPO_CLIENT_CONFIG` | Путь к `repos.toml` |
 | `APPSPEC_SIGNING_KEY` | Приватный ключ (после `[signing].key`) |
+| `APPSPEC_IPNS_GATEWAY` / `APPSPEC_IPFS_GATEWAY` | Упорядоченный список HTTP IPNS/IPFS-gateway через запятую |
+| `APPSPEC_IPNS_TIMEOUT`, `APPSPEC_IPNS_CACHE_TTL`, `APPSPEC_IPNS_NEGATIVE_TTL`, `APPSPEC_IPNS_CACHE_DIR` | Таймаут резолва и параметры кэша IPNS |
+| `APPSPEC_IPFS_BACKEND`, `APPSPEC_IPFS_STORE`, `APPSPEC_IPFS_NETWORK`, `APPSPEC_IPFS_PEERS`, `APPSPEC_IPFS_SHARE` | Встроенный IPFS backend, HTTP-пиры и клиентский seed |
 | `XDG_CONFIG_HOME` | discovery `repo-server.toml` / `repos.toml` |
 | `XDG_DATA_HOME` | fallback `default_root()` |
-| `APPSPEC_APPTAINER`, `APPSPEC_IPFS`, `APPSPEC_ORAS` | Моки для тестов |
+| `APPSPEC_APPTAINER`, `APPSPEC_IPFS`, `APPSPEC_ORAS` | Переопределение/моки бинарей |
 ## Ограничения v1
 
 - Repo HTTP-клиент (`--from`, `repo ls/show/verify`, push) — только `http://`
@@ -376,19 +384,20 @@ spec_sha256 = "a1b2c3…"
 - Multi-arch: `name:ver-release` без `--arch` при коллизии — ошибка
   `ambiguous` (в v2 — `versions[ver][arch]`).
 - Resumable upload — не в v1. `pull --spec-only` через IPFS/OCI работает с 0.6.22 (спек восстанавливается из лейблов SIF, нужен `apptainer`).
-- Федерация индексов (мерж нескольких) — не в v1.
 
 ## Тесты
 
-`cargo test --release` — 76 тестов. Покрытие:
+Тесты запускаются командами `cargo test --release` (core) и
+`cargo test --release --locked -p appspec-mcp` (MCP). Покрытие репозитория:
 
-- `tests/repo_e1.rs` — init/add/ls/show/reindex/check/gc/search;
-- `tests/e3.rs` — bundle + source=repo + lock;
-- `tests/e4.rs` — HTTP server/client/push;
-- `tests/e5.rs` — ed25519 + JCS, fail-closed pull;
-- `tests/e6.rs` — IPFS (мок `ipfs`);
-- `tests/e7.rs` — `[dependencies]` + `base_digest`;
-- `tests/e8.rs` — OCI export (мок `oras`).
+- `tests/repo_e1.rs`, `tests/e3.rs`–`tests/e10.rs` — init/add/ls/show/
+  reindex/check/gc/search, bundles/lock, HTTP server/client/push, ed25519/JCS,
+  IPFS/OCI-моки, TLS `repo serve`;
+- `tests/ipns.rs`, `tests/ipfs_embedded.rs`, `tests/repo_directory.rs`,
+  `tests/repo_federation.rs`, `tests/repo_pin.rs`, `tests/repo_share.rs` —
+  IPNS-кэш/gateway, встроенный blockstore и HTTP-пиры, directory CID,
+  федерация индексов, pin и клиентский seed;
+- `tests/site_*.rs`, `tests/scheme_install.rs` — витрина и `appspec://CID`.
 
 End-to-end: `scripts/smoke-e2e.sh`.
 ## IPNS

@@ -29,11 +29,14 @@ Pages (`/appspec/`).
 ### Requirement: DP-3 — CI
 
 MUST существовать GitHub Actions workflow `.github/workflows/ci.yml` со
-сборкой, drift check и публикацией в GitHub Pages:
-`pages-check` (PR, fixture, без деплоя), `pages-build`/`pages` (push/dispatch,
-только рабочий источник) и `pages-refresh` (по расписанию, пересборка из
-HTTP/IPNS gateway на сервере). Gitea-зеркало после слияния storefront в
-основной репозиторий не поддерживается.
+сборкой, drift check и публикацией в GitHub Pages (`pages-check` на PR,
+`pages-build`/`pages` на push, только рабочий источник), а также отдельный
+workflow `.github/workflows/pages.yml` для обновления витрины по расписанию
+(каждые 6 часов) и вручную (`workflow_dispatch` с inputs `site_source`,
+`ipns_gateway`, `runtime_proxy`). Он собирает `appspec` из исходников,
+пересобирает витрину из HTTP/IPNS/IPFS gateway на сервере и деплоит её без
+mixed content. Gitea-зеркало после слияния storefront в основной репозиторий
+не поддерживается.
 
 #### Scenario: публикация из main
 
@@ -58,7 +61,8 @@ HTTP/IPNS gateway на сервере). Gitea-зеркало после слия
 #### Scenario: обновление по расписанию
 
 - **GIVEN** HTTP-gateway доступен только на сервере (без HTTPS/прокси)
-- **WHEN** срабатывает `pages-refresh` по cron
+- **WHEN** срабатывает `pages.yml` по cron (каждые 6 часов) или по ручному
+  `workflow_dispatch`
 - **THEN** статическая витрина пересобирается и деплоится без mixed content
 
 ### Requirement: DP-4 — Sitemap и robots
