@@ -2,9 +2,10 @@
 
 ## Requirement: PKG-1 — Release and manual package workflows
 
-The release CI (`ci.yml`) MUST build `.deb` and `.rpm` packages in the x86_64
-`build-musl` job and attach them to the GitHub Release along with the existing
-artifacts. A separate manual workflow `.github/workflows/appspec-packages.yml`
+The release CI (`ci.yml`) MUST build `.deb` and `.rpm` packages in a dedicated
+`packages` job (reusing static x86_64 musl binaries from `build-musl`) and
+attach them to the GitHub Release along with the existing artifacts. A
+separate manual workflow `.github/workflows/appspec-packages.yml`
 (`workflow_dispatch`, optional `ref` and `version` inputs) MUST also build the
 packages on demand.
 
@@ -12,7 +13,7 @@ packages on demand.
 - **GIVEN** a tag `v<version>` pushed to the repository
 - **WHEN** `ci.yml` completes
 - **THEN** the GitHub Release contains `appspec_<version>_amd64.deb` and
-  `appspec-<version>-1.el7.x86_64.rpm` in addition to the tarballs.
+  `appspec-<version>-1.el7.x86_64.rpm` in addition to the tarballs and SIF.
 
 ### Scenario: default version in manual workflow
 - **GIVEN** no `version` input

@@ -43,10 +43,14 @@ This directory contains the spec-driven contract for the `appspec-mcp` change.
   - `specs/self-contained-sif/spec.md` — требования со сценариями.
 - `changes/add-deb-rpm-packages/` — релизные `.deb`/`.rpm` пакеты:
   - `proposal.md` — цели, non-goals и AC;
-  - `design.md` — workflow `appspec-packages.yml`, скрипты упаковки,
-    содержимое пакетов, smoke-тесты и checksums;
+  - `design.md` — job `packages` в `ci.yml`, workflow `appspec-packages.yml`,
+    скрипты упаковки, содержимое пакетов, smoke-тесты и checksums;
   - `tasks.md` — задачи T0–T4;
   - `specs/linux-packages/spec.md` — требования PKG-1…PKG-5 со сценариями.
+- `changes/release-ci-sif/` — релизный SIF в `ci.yml`:
+  - `proposal.md`, `design.md`, `tasks.md` — tag-only job `sif`, artifact
+    `appspec-sif`, проверка и публикация в `release`;
+  - `specs/release-ci-artifacts/spec.md` — требования RCI-1…RCI-2.
 
 Full human-readable MCP plan:
 `/config/legacy/home/.opencode/plan/appspec-mcp-plan.md`.

@@ -274,6 +274,118 @@ jobs:
           retention-days: 14
 
   # -------------------------------------------------------------------------
+  # Debian and CentOS 7 packages: reuse the static x86_64 musl binaries from
+  # build-musl, package them inside target-OS containers and upload them for
+  # the release job. Kept as a separate job so release artifacts are explicit
+  # and easy to verify.
+  # -------------------------------------------------------------------------
+  packages:
+    name: packages (deb/rpm)
+    needs: build-musl
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: appspec-musl-x86_64
+          path: dl/appspec
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: appspec-mcp-musl-x86_64
+          path: dl/mcp
+
+      - name: Extract static musl binaries
+        run: |
+          set -eu
+          mkdir -p bin dist
+          tar -xzf dl/appspec/appspec-*-linux-musl-x86_64.tar.gz -C dl/appspec
+          tar -xzf dl/mcp/appspec-mcp-*-linux-musl-x86_64.tar.gz -C dl/mcp
+          cp dl/appspec/appspec-*-linux-musl-x86_64/appspec bin/appspec
+          cp dl/mcp/appspec-mcp-*-linux-musl-x86_64/appspec-mcp bin/appspec-mcp
+          chmod +x bin/appspec bin/appspec-mcp
+          file bin/appspec bin/appspec-mcp
+          bin/appspec --version
+          bin/appspec-mcp --help >/dev/null
+
+      - name: Build and smoke-test Debian package (.deb)
+        run: |
+          set -eu
+          VERSION=$(awk -F'"' '/^version/{print $2; exit}' Cargo.toml)
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src \
+            -e VERSION="$VERSION" \
+            -e HOST_UID="$HOST_UID" \
+            -e HOST_GID="$HOST_GID" \
+            debian:bookworm sh -c '
+              set -eu
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends dpkg-dev findutils xz-utils
+              bash scripts/package-deb.sh "$VERSION" amd64 bin dist
+              DEB="dist/appspec_${VERSION}_amd64.deb"
+              dpkg-deb -I "$DEB"
+              dpkg-deb -c "$DEB" >/dev/null
+              TMP="$(mktemp -d)"
+              dpkg-deb -x "$DEB" "$TMP"
+              "$TMP/usr/bin/appspec" --version
+              "$TMP/usr/bin/appspec-mcp" --help >/dev/null
+              rm -rf "$TMP"
+              chown "$HOST_UID:$HOST_GID" \
+                "dist/appspec_${VERSION}_amd64.deb" \
+                "dist/appspec_${VERSION}_amd64.deb.sha256"
+            '
+
+      - name: Build and smoke-test CentOS 7 RPM package (.el7.rpm)
+        run: |
+          set -eu
+          VERSION=$(awk -F'"' '/^version/{print $2; exit}' Cargo.toml)
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src \
+            -e VERSION="$VERSION" \
+            -e HOST_UID="$HOST_UID" \
+            -e HOST_GID="$HOST_GID" \
+            centos:7 sh -c '
+              set -eu
+              # CentOS 7 is EOL: point yum at the vault archive.
+              sed -i -e "s|^mirrorlist=|#mirrorlist=|g" \
+                -e "s|^#baseurl=http://mirror.centos.org/centos/\$releasever|baseurl=http://vault.centos.org/centos/7.9.2009|g" \
+                /etc/yum.repos.d/CentOS-*.repo
+              yum clean all >/dev/null
+              yum install -y rpm-build cpio xz >/dev/null
+              bash scripts/package-rpm.sh "$VERSION" x86_64 bin dist
+              RPM="dist/appspec-${VERSION}-1.el7.x86_64.rpm"
+              rpm -qip "$RPM"
+              rpm -qlp "$RPM"
+              TMP="$(mktemp -d)"
+              rpm2cpio "$RPM" | (cd "$TMP" && cpio -idm --quiet)
+              "$TMP/usr/bin/appspec" --version
+              "$TMP/usr/bin/appspec-mcp" --help >/dev/null
+              rm -rf "$TMP"
+              chown "$HOST_UID:$HOST_GID" \
+                "dist/appspec-${VERSION}-1.el7.x86_64.rpm" \
+                "dist/appspec-${VERSION}-1.el7.x86_64.rpm.sha256"
+            '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appspec-packages-x86_64
+          path: |
+            dist/appspec_*_amd64.deb
+            dist/appspec_*_amd64.deb.sha256
+            dist/appspec-*-1.el7.x86_64.rpm
+            dist/appspec-*-1.el7.x86_64.rpm.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  # -------------------------------------------------------------------------
   # GitHub Pages: uses the x86_64 appspec binary built by the `build` job.
   #
   # `pages-check` validates the storefront on pull requests against the
@@ -521,11 +633,136 @@ jobs:
         uses: actions/deploy-pages@v4
 
   # -------------------------------------------------------------------------
+  # Release SIF: on version tags build appspec-<version>.sif using rootless
+  # buildah + apptainer and upload it for the release job.
+  # -------------------------------------------------------------------------
+  sif:
+    name: build release SIF
+    needs: [test-native, test-riscv64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -eu
+          VERSION=$(awk -F'"' '/^version/{print $2; exit}' Cargo.toml)
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "appspec SIF version: $VERSION"
+
+      - name: Install rootless buildah and apptainer
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            buildah \
+            uidmap \
+            fuse-overlayfs \
+            squashfs-tools \
+            slirp4netns \
+            ca-certificates \
+            curl \
+            software-properties-common
+
+          # Apptainer is not in the Ubuntu archive. Use the official Ubuntu
+          # PPA (supports current Ubuntu releases, amd64/arm64, non-setuid).
+          sudo add-apt-repository -y ppa:apptainer/ppa
+          sudo apt-get update
+          sudo apt-get install -y apptainer
+
+          # Rootless user namespaces + subuid/subgid for buildah.
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 2>/dev/null || true
+          sudo sysctl -w user.max_user_namespaces=28633 2>/dev/null || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 2>/dev/null || true
+          USER_NAME="$(id -un)"
+          sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER_NAME" || true
+          grep -q "^${USER_NAME}:" /etc/subuid || \
+            echo "${USER_NAME}:100000:65535" | sudo tee -a /etc/subuid >/dev/null
+          grep -q "^${USER_NAME}:" /etc/subgid || \
+            echo "${USER_NAME}:100000:65535" | sudo tee -a /etc/subgid >/dev/null
+
+          mkdir -p "$HOME/.config/containers"
+          cat > "$HOME/.config/containers/registries.conf" <<'EOF'
+          unqualified-search-registries = ["docker.io"]
+
+          [[registry]]
+          prefix = "docker.io"
+          location = "docker.io"
+          EOF
+          cat > "$HOME/.config/containers/storage.conf" <<'EOF'
+          [storage]
+          driver = "overlay"
+
+          [storage.options.overlay]
+          mount_program = "/usr/bin/fuse-overlayfs"
+          EOF
+
+          # Force Apptainer into rootless mode (no starter-suid).
+          if [ -f /etc/apptainer/apptainer.conf ]; then
+            sudo sed -i 's/^allow setuid = yes/allow setuid = no/' /etc/apptainer/apptainer.conf || true
+          fi
+
+          buildah --version
+          apptainer --version
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: appspec-sif-release
+
+      - name: Build bootstrap appspec
+        run: cargo build --release --locked -p appspec
+
+      - name: Build appspec-%{version}.sif via appspec (rootless buildah + apptainer)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          APPSPEC_ENGINE: buildah
+          BUILDAH_ISOLATION: chroot
+        run: |
+          set -eu
+          sed -i -E "s/^version[[:space:]]*=.*/version = \"${VERSION}\"/" appspec.appspec
+          grep -n '^version' appspec.appspec
+          target/release/appspec --version
+          target/release/appspec build --force appspec.appspec
+
+          SIF="appspec-${VERSION}.sif"
+          test -f "$SIF"
+          apptainer inspect --labels "$SIF" >/dev/null
+
+          mkdir -p dist
+          mv "$SIF" "dist/$SIF"
+          (cd dist && sha256sum "$SIF" > "$SIF.sha256")
+          ls -lh "dist/$SIF" "dist/$SIF.sha256"
+
+      - name: Smoke test appspec SIF (rootless apptainer)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          apptainer exec "dist/appspec-${VERSION}.sif" /usr/bin/appspec --version
+          apptainer inspect --labels "dist/appspec-${VERSION}.sif" | grep -q 'org.appspec.package.name'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appspec-sif
+          path: |
+            dist/appspec-${{ steps.version.outputs.version }}.sif
+            dist/appspec-${{ steps.version.outputs.version }}.sif.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  # -------------------------------------------------------------------------
   # Release: по тегу v* публикуем всё в GitHub Releases
   # -------------------------------------------------------------------------
   release:
     name: release
-    needs: [build, build-musl]
+    needs: [build, build-musl, packages, sif]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     permissions:
@@ -562,6 +799,19 @@ jobs:
               }
             done
           done
+          for artifact in \
+            "appspec_${VERSION}_amd64.deb" \
+            "appspec-${VERSION}-1.el7.x86_64.rpm" \
+            "appspec-${VERSION}.sif"; do
+            test -f "$artifact" || {
+              echo "ERROR: missing $artifact" >&2
+              exit 1
+            }
+            test -f "${artifact}.sha256" || {
+              echo "ERROR: missing ${artifact}.sha256" >&2
+              exit 1
+            }
+          done
           cat *.sha256 > SHA256SUMS
           echo "--- SHA256SUMS ---"
           cat SHA256SUMS
@@ -572,6 +822,9 @@ jobs:
         with:
           files: |
             dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.sif
             dist/SHA256SUMS
           generate_release_notes: true
           draft: false

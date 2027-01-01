@@ -9,8 +9,9 @@ completions and package-manager metadata.
 
 ## Goals
 
-- Build packages in the release CI (`ci.yml`, `build-musl` x86_64 job) and
-  attach them to GitHub Releases alongside the tarballs:
+- Build packages in the release CI (`ci.yml`, dedicated `packages` job that
+  reuses the x86_64 static musl binaries from `build-musl`) and attach them
+  to GitHub Releases alongside the tarballs:
   - `appspec_<version>_amd64.deb` for Debian (`debian:bookworm`);
   - `appspec-<version>-1.el7.x86_64.rpm` for CentOS 7 (`centos:7`).
 - Keep a separate manual GitHub Actions workflow `appspec-packages.yml`

@@ -151,11 +151,10 @@ apptainer build --help и ищется подстрока --startscript.
 
 ## Сборка релизного SIF самого appspec
 
-Для проверки и ручной сборки SIF-артефакта `appspec-<version>.sif` в
-репозитории есть `appspec.appspec` и шаблон
-`templates/Dockerfile.appspec.j2`. Workflow
-`.github/workflows/appspec-sif.yml` запускается вручную
-(`workflow_dispatch`) и не входит в стабильный `ci.yml`:
+Для проверки и сборки SIF-артефакта `appspec-<version>.sif` в репозитории
+есть `appspec.appspec` и шаблон `templates/Dockerfile.appspec.j2`. В
+релизном `ci.yml` на тегах версий (`startsWith(github.ref, 'refs/tags/v')`)
+работает job `sif`:
 
 1. устанавливает rootless `buildah` и `apptainer`, настраивает
    user namespaces/subuid/storage;
@@ -165,7 +164,14 @@ apptainer build --help и ищется подстрока --startscript.
    OCI-архив, apptainer упаковывает его в `appspec-<version>.sif`
    (scratch-rootfs: бинарник, CA-сертификаты, busybox, startscript);
 4. проверяет `apptainer inspect --labels` и запуск
-   `appspec --version` внутри SIF, публикует файл и `.sha256` как artifact.
+   `appspec --version` внутри SIF, загружает файл и `.sha256` artifact'ом
+   `appspec-sif`;
+5. job `release` проверяет наличие SIF и `.sha256`, включает контрольную
+   сумму в общий `SHA256SUMS` и прикладывает `.sif` к GitHub Release.
+
+Отдельный ручной workflow `.github/workflows/appspec-sif.yml`
+(`workflow_dispatch`, опциональные inputs `ref`/`version`) собирает тот же
+артефакт по запросу.
 
 Локально (при установленных rootless buildah/apptainer):
 
@@ -175,9 +181,10 @@ APPSPEC_ENGINE=buildah BUILDAH_ISOLATION=chroot appspec build --force appspec.ap
 
 ## Сборка deb/rpm пакетов appspec
 
-Системные пакеты собираются в релизном `ci.yml` (job `build-musl`,
-`matrix.arch == x86_64`) сразу после статических musl-бинарников и
-прикладываются к GitHub Releases вместе с tar.gz:
+Системные пакеты собираются в релизном `ci.yml` отдельным job'ом
+`packages` (`needs: build-musl`): он скачивает статические x86_64
+musl-бинарники `appspec`/`appspec-mcp` из artifact'ов `build-musl`, собирает
+пакеты и прикладывает их к GitHub Releases вместе с tar.gz:
 
 - `.deb` (`appspec_<version>_amd64.deb`) — внутри `debian:bookworm`
   (`dpkg-deb`), с `/usr/bin/appspec`, `/usr/bin/appspec-mcp`,
@@ -188,8 +195,9 @@ APPSPEC_ENGINE=buildah BUILDAH_ISOLATION=chroot appspec build --force appspec.ap
 
 Оба пакета проверяются (`dpkg-deb --info/--contents`/распаковка,
 `rpm -qip/-qlp`/`rpm2cpio`) и загружаются artifact'ом
-`appspec-packages-x86_64`; release job проверяет их наличие, включает их
-`.sha256` в общий `SHA256SUMS` и прикрепляет `.deb`/`.rpm` к релизу.
+`appspec-packages-x86_64`; job `release` зависит от `packages` и `sif`,
+проверяет наличие `.deb`/`.rpm`/`.sif` и их `.sha256`, включает их в общий
+`SHA256SUMS` и прикрепляет все файлы к релизу.
 
 Отдельный ручной workflow `.github/workflows/appspec-packages.yml`
 (`workflow_dispatch`, inputs `ref`/`version`) собирает те же пакеты по
@@ -201,8 +209,8 @@ APPSPEC_ENGINE=buildah BUILDAH_ISOLATION=chroot appspec build --force appspec.ap
 workflow и могут запускаться локально при наличии `dpkg-deb`/`rpmbuild`:
 
 ~~~
-bash scripts/package-deb.sh 0.6.52 amd64 target/x86_64-unknown-linux-musl/release dist
-bash scripts/package-rpm.sh 0.6.52 x86_64 target/x86_64-unknown-linux-musl/release dist
+bash scripts/package-deb.sh 0.6.53 amd64 target/x86_64-unknown-linux-musl/release dist
+bash scripts/package-rpm.sh 0.6.53 x86_64 target/x86_64-unknown-linux-musl/release dist
 ~~~
 
 ## Что происходит по шагам
