@@ -51,6 +51,14 @@ This directory contains the spec-driven contract for the `appspec-mcp` change.
   - `proposal.md`, `design.md`, `tasks.md` — tag-only job `sif`, artifact
     `appspec-sif`, проверка и публикация в `release`;
   - `specs/release-ci-artifacts/spec.md` — требования RCI-1…RCI-2.
+- `changes/add-desktop-storefront/` — desktop-витрина (оконное приложение с
+  той же витриной `appspec site`, pure Rust без WebView/WebKitGTK):
+  - `proposal.md` — ТЗ: цели, non-goals, impact, AC и открытые решения;
+  - `design.md` — opt-in pure-Rust GUI, общий слой `appspec::site`,
+    навигация, `appspec://`, кэш/рантайм, безопасность и тесты;
+  - `tasks.md` — фазы T0–T5;
+  - `specs/desktop-storefront/spec.md` — требования DSK-1…DSK-9 со
+    сценариями.
 
 Full human-readable MCP plan:
 `/config/legacy/home/.opencode/plan/appspec-mcp-plan.md`.

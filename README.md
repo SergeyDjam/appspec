@@ -30,6 +30,9 @@ OCI export.
 - **Storefront (`appspec site`):** static catalog with RSS/Atom, i18n,
   theSVG icons, runtime refresh, ordered IPFS/IPNS gateway fallback, and
   `appspec://CID` / `appspec://CID?=install` Start/Install actions.
+- **Desktop storefront (`appspec site desktop`):** opt-in pure-Rust window
+  (`--features desktop`, `eframe`/`egui`, no WebKitGTK/WebView/GTK/Qt) over
+  the same storefront model, sources, refresh, i18n and `appspec://` actions.
 - **MCP server (`appspec-mcp`):** workspace member behind `appspec mcp`,
   stdio/Streamable HTTP transports, config and skills.
 - **IPFS/IPNS and federation:** external kubo or embedded offline backend
@@ -39,10 +42,10 @@ OCI export.
 - **Package search and lifecycle:** `appspec search` (filters, `--installed`),
   `appspec run <package>` with pull/cache/installed launcher, `appspec install`
   and `appspec uninstall` with user/global scopes and `.desktop` integration.
-- **Release SIF artifact:** release CI builds `appspec-<version>.sif` on
-  version tags via `appspec build appspec.appspec` in rootless buildah +
-  apptainer; manual `.github/workflows/appspec-sif.yml` remains for ad-hoc
-  builds.
+- **Release SIF artifacts:** release CI builds `appspec-<version>.sif`,
+  `appspec-mcp-<version>.sif` and `appspec-site-<version>.sif` on version
+  tags via `appspec build` in rootless buildah + apptainer; manual
+  `.github/workflows/appspec-sif.yml` remains for ad-hoc builds.
 - **Linux packages:** release CI builds a `.deb` for Debian and an
   `.el7.x86_64.rpm` for CentOS 7 with static musl binaries, docs and
   checksums and attaches them to GitHub Releases; manual
@@ -82,17 +85,23 @@ checksums:
 | `appspec-mcp-<ver>-linux-<arch>.tar.gz` | `appspec-mcp`, README, example config |
 | `appspec-<ver>-linux-musl-<arch>.tar.gz` | statically linked `appspec` (Alpine/musl) |
 | `appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` | statically linked `appspec-mcp` (Alpine/musl) |
+| `appspec-desktop-<ver>-linux-x86_64.tar.gz` | desktop-enabled `appspec` (`--features desktop`), renamed `appspec-desktop`, README/docs |
 | `appspec-<ver>.sif` (release CI) | SIF with static musl `appspec`, built in rootless buildah + apptainer |
+| `appspec-mcp-<ver>.sif` (release CI) | SIF with `appspec-mcp` from `examples/appspec-mcp.appspec` |
+| `appspec-site-<ver>.sif` (release CI) | SIF with `appspec site` + nginx from `examples/appspec-site.appspec` |
+| `appspec-desktop-<ver>.sif` (release CI) | SIF with `appspec-desktop` + GUI libraries from `examples/appspec-desktop.appspec` |
 | `appspec_<ver>_amd64.deb` (release CI) | Debian package (static musl `appspec`/`appspec-mcp`, docs, completions) |
 | `appspec-<ver>-1.el7.x86_64.rpm` (release CI) | RPM package for CentOS 7 (static musl `appspec`/`appspec-mcp`, docs) |
 
 Glibc artifacts are built for `x86_64`, `aarch64`, `riscv64`; static musl
-artifacts are built in Alpine for `x86_64` and `aarch64`. The SIF artifact is
-built by the tag-only `sif` job in `ci.yml`; the `.deb`/`.rpm` packages are
-built by the `packages` job in `ci.yml`; all are attached to GitHub Releases.
-The manual workflows `.github/workflows/appspec-sif.yml` and
-`.github/workflows/appspec-packages.yml` can build them on demand (see
-[`docs/engines.md`](docs/engines.md)).
+artifacts are built in Alpine for `x86_64` and `aarch64`; the desktop tarball
+is built for `x86_64` with `--features desktop`. The SIF artifacts
+(`appspec`, `appspec-mcp`, `appspec-site`, `appspec-desktop`) are built by
+the tag-only `sif` job in `ci.yml` using the specs in `appspec.appspec` and
+`examples/`; the `.deb`/`.rpm` packages are built by the `packages` job in
+`ci.yml`; all are attached to GitHub Releases. The manual workflows
+`.github/workflows/appspec-sif.yml` and `.github/workflows/appspec-packages.yml`
+can build them on demand (see [`docs/engines.md`](docs/engines.md)).
 
 ### Bash completion
 
@@ -287,14 +296,16 @@ clients).
 See [`docs/site.md`](docs/site.md) and
 [`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).
 
-### Release SIF artifact
+### Release SIF artifacts
 
-On version tags the `sif` job in `.github/workflows/ci.yml` builds
-`appspec-<version>.sif` via `appspec build appspec.appspec` in rootless
-`buildah` + `apptainer`, uploads it with its `.sha256`, and the `release` job
-attaches it to the GitHub Release together with the tarballs and Linux
-packages. For ad-hoc builds there is a separate manual workflow
-`.github/workflows/appspec-sif.yml` (`workflow_dispatch`, optional
+On version tags the `sif` job in `.github/workflows/ci.yml` builds three SIFs
+in rootless `buildah` + `apptainer`: `appspec-<version>.sif` from
+`appspec.appspec`, `appspec-mcp-<version>.sif` from
+`examples/appspec-mcp.appspec`, and `appspec-site-<version>.sif` from
+`examples/appspec-site.appspec`. It uploads them with `.sha256` files, and
+the `release` job attaches them to the GitHub Release together with the
+tarballs and Linux packages. For ad-hoc builds there is a separate manual
+workflow `.github/workflows/appspec-sif.yml` (`workflow_dispatch`, optional
 `ref`/`version` inputs). See [`docs/engines.md`](docs/engines.md).
 
 ## MCP server

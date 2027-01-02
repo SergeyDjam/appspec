@@ -1,0 +1,97 @@
+# =============================================================================
+# appspec bundle: appspec-mcp + appspec CLI + buildah + apptainer
+#
+# base:  appspec-mcp (Streamable HTTP 127.0.0.1:8300, демон поднимается
+#        его setup-ом; entry ниже лишь держит инстанс живым)
+# comps: appspec, buildah, apptainer — chroot-sandbox с bridge-скриптами
+#        в /opt/appspec/bin внутри base-инстанса.
+# =============================================================================
+
+[bundle]
+name        = "appspec-mcp-bundle"
+description = "appspec-mcp + appspec CLI + buildah + apptainer"
+version     = "0.1.0"
+release     = "1"
+epoch       = 0
+strict      = false
+
+[bundle.base]
+spec = "./appspec-mcp.appspec"
+
+# setup базового спека уже запустил appspec-mcp в фон;
+# держим start-скрипт instance живым.
+entry = 'exec /bin/sh -c "while true; do sleep 3600; done"'
+
+# -----------------------------------------------------------------------------
+# CLI appspec
+# -----------------------------------------------------------------------------
+[[components]]
+name    = "appspec-cli"
+spec    = "./appspec-cli.appspec"
+mode    = "chroot"
+provide = "appspec"
+binary  = "/usr/local/bin/appspec"
+target  = "/usr/local/bin/appspec"
+
+forward = [
+    "TERM", "LANG", "LC_ALL",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+    "APPSPEC_DEV", "APPSPEC_TEMPLATE_PATH",
+]
+
+# -----------------------------------------------------------------------------
+# buildah
+# -----------------------------------------------------------------------------
+[[components]]
+name    = "buildah"
+spec    = "./buildah.appspec"
+mode    = "chroot"
+provide = "buildah"
+
+mounts = ["/tmp", "/proc", "/dev"]
+
+bins = [
+    "crun",
+    "conmon",
+    "fuse-overlayfs",
+    "slirp4netns",
+    "newuidmap",
+    "newgidmap",
+]
+
+forward = [
+    "TERM", "LANG", "LC_ALL",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+    "BUILDAH_ISOLATION",
+    "CONTAINERS_STORAGE_CONF",
+]
+
+# -----------------------------------------------------------------------------
+# apptainer
+# -----------------------------------------------------------------------------
+[[components]]
+name    = "apptainer"
+spec    = "./apptainer.appspec"
+mode    = "chroot"
+provide = "apptainer"
+
+mounts = ["/tmp", "/proc", "/dev", "/etc/resolv.conf"]
+
+# newuidmap/newgidmap уже идут от buildah — не дублируем.
+bins = [
+    "squashfuse",
+    "fusermount3",
+    "mksquashfs",
+    "unsquashfs",
+    "fakeroot",
+]
+
+forward = [
+    "TERM", "LANG", "LC_ALL",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+    "APPTAINER_CACHEDIR",
+    "APPTAINER_TMPDIR",
+]

@@ -1,0 +1,212 @@
+# =============================================================================
+# appspec spec: appspec site storefront (локальная витрина пакетов)
+#
+# Повторяет стейдж `pages-check` / `pages-build` из CI проекта appspec:
+#   appspec site build --source ... --lang en,ru --search --thesvg --json
+#   appspec site check ...
+# и отдаёт сгенерированный статический сайт через nginx на 127.0.0.1:53001.
+#
+# Источник по умолчанию — локальный каталог $CONFIG_DIR/repo
+# (или любая строка в SITE_SOURCE: путь / http(s):// / ipns:// / ipfs://).
+# =============================================================================
+
+[package]
+name        = "appspec-site"
+version     = "0.6.54"
+description = "Локальная витрина репозитория appspec (site build + nginx)"
+release  = "1"
+epoch    = 0
+summary  = "Local appspec package storefront"
+license  = "MIT"
+url      = "https://github.com/SergeyDjam/appspec"
+vendor   = "SergeyDjam"
+packager = "appspec <appspec@example.invalid>"
+bin      = "appspec"
+
+[build]
+base          = "alpine:3.25"
+arch          = "amd64"
+template      = "alpine"
+# Локальный шаблон = alpine (apk --root) + бинарник appspec из musl-релиза.
+template_file = "./Dockerfile.appspec-site.j2"
+
+[build.source]
+type = ""
+# Берём тот же релиз, что и [package].version (%{version} подставляется шаблоном).
+url  = "https://github.com/SergeyDjam/appspec/releases/download/v%{version}/appspec-%{version}-linux-musl-x86_64.tar.gz"
+
+[build.apt]
+extra = [
+    "nginx",
+    "ca-certificates",
+    "curl",
+    "bash",
+    "tzdata",
+]
+
+[build.collect]
+binary = "/usr/local/bin/appspec"
+
+[build.scratch]
+workdir = "/config"
+cmd     = ["/usr/local/bin/appspec", "site", "--help"]
+
+[build.scratch.env]
+LANG   = "C.UTF-8"
+LC_ALL = "C.UTF-8"
+
+[runtime]
+sif_file   = "%{name}-%{version}.sif"
+image_name = "%{name}:%{version}"
+template   = "default"
+mode       = "instance"
+persist    = true
+workdir    = "/config"
+
+env_passthrough = [
+    "TERM",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+    "APPSPEC_IPNS_GATEWAY", "APPSPEC_IPNS_PROXY",
+    "SITE_SOURCE", "SITE_BASE_URL", "SITE_LANG", "THESVG", "SITE_REFRESH_SEC",
+]
+
+state_dirs = ["repo", "cache", "log", "site"]
+
+binds = [
+    "$CONFIG_DIR:/config",
+]
+
+# Стандартные локальные репозитории хоста (если существуют).
+optional_binds = [
+    "$HOME/.local/share/appspec/repo:/config/repo:ro",
+    "$HOME/projects/appspec/appspec/tests/fixtures/site/repo:/config/fixture-repo:ro",
+]
+
+create_dirs = [
+    "$CONFIG_DIR/repo",
+    "$CONFIG_DIR/cache",
+    "$CONFIG_DIR/log",
+    "$CONFIG_DIR/site",
+]
+
+setup = '''
+set -eu
+mkdir -p /config/repo /config/cache /config/log /config/site /run/nginx /var/lib/nginx/tmp
+
+# Автовыбор источника: смонтированный хост-репозиторий, фикстура CI
+# или явно заданный SITE_SOURCE (путь внутри контейнера / http(s) / ipns / ipfs).
+if [ -z "${SITE_SOURCE:-}" ]; then
+    if [ -f /config/repo/index.json ]; then
+        SITE_SOURCE=/config/repo
+    elif [ -f /config/fixture-repo/index.json ]; then
+        SITE_SOURCE=/config/fixture-repo
+    else
+        echo "ERROR: репозиторий не найден (нет index.json)." >&2
+        echo "  Заполните $CONFIG_DIR/repo или задайте SITE_SOURCE (путь/URL)." >&2
+        exit 1
+    fi
+fi
+export SITE_SOURCE
+export SITE_BASE_URL="${SITE_BASE_URL:-http://127.0.0.1:53001}"
+export SITE_LANG="${SITE_LANG:-en,ru}"
+export THESVG="${THESVG:-1}"
+export SITE_REFRESH_SEC="${SITE_REFRESH_SEC:-3600}"
+
+APPSPEC=/usr/local/bin/appspec
+SITE_ARGS="--source $SITE_SOURCE --out /config/site --lang $SITE_LANG --search --thesvg-cache /config/cache --base-url $SITE_BASE_URL"
+if [ "$THESVG" = "1" ] || [ "$THESVG" = "true" ]; then
+    SITE_ARGS="$SITE_ARGS --thesvg"
+fi
+
+echo "=== appspec site build ===" >&2
+echo "  source: $SITE_SOURCE" >&2
+echo "  base:   $SITE_BASE_URL" >&2
+echo "  out:    /config/site" >&2
+
+"$APPSPEC" site build $SITE_ARGS --json >/config/log/site-build.json 2>/config/log/site-build.err || {
+    echo "ERROR: appspec site build завершился с ошибкой:" >&2
+    cat /config/log/site-build.err >&2 || true
+    exit 1
+}
+
+# Для локального источника делаем check (как в CI pages-check);
+# для удалённого — пропускаем (как в CI pages-build, чтобы не дёргать сеть дважды).
+case "$SITE_SOURCE" in
+    http://*|https://*|ipns://*|ipfs://*)
+        echo "site check: пропущен для удалённого источника" >&2
+        ;;
+    *)
+        "$APPSPEC" site check $SITE_ARGS >/config/log/site-check.log 2>&1 || {
+            echo "ERROR: appspec site check:" >&2
+            cat /config/log/site-check.log >&2 || true
+            exit 1
+        }
+        ;;
+esac
+
+export SITE_ARGS SITE_REFRESH_SEC
+# Периодическое обновление витрины (аналог cron '17 */6 * * *' в pages.yml).
+# SITE_REFRESH_SEC=0 отключает фоновое обновление.
+if [ "$SITE_REFRESH_SEC" -gt 0 ] 2>/dev/null; then
+    /bin/busybox setsid /bin/sh -c '
+        while true; do
+            sleep "${SITE_REFRESH_SEC}"
+            /usr/local/bin/appspec site build $SITE_ARGS --json \
+                >/config/log/site-build.json 2>/config/log/site-build.err || true
+        done
+    ' >/dev/null 2>&1 &
+fi
+
+cat > /run/nginx/site.conf <<'NGINX'
+user root;
+worker_processes 1;
+daemon off;
+error_log /config/log/nginx-error.log warn;
+pid /run/nginx/site.pid;
+events { worker_connections 512; }
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    access_log /config/log/nginx-access.log;
+    client_body_temp_path /var/lib/nginx/tmp/client;
+    proxy_temp_path       /var/lib/nginx/tmp/proxy;
+    fastcgi_temp_path     /var/lib/nginx/tmp/fastcgi;
+    uwsgi_temp_path       /var/lib/nginx/tmp/uwsgi;
+    scgi_temp_path        /var/lib/nginx/tmp/scgi;
+    sendfile off;
+    server {
+        listen 127.0.0.1:53001;
+        server_name _;
+        root /config/site;
+        index index.html;
+        location / { try_files $uri $uri/ =404; }
+    }
+}
+NGINX
+
+/bin/busybox setsid /usr/sbin/nginx -c /run/nginx/site.conf \
+    >/config/log/nginx.out 2>&1 &
+echo $! > /run/nginx/site.wrapper.pid
+sleep 2
+if [ -s /run/nginx/site.pid ] && kill -0 "$(cat /run/nginx/site.pid)" 2>/dev/null; then
+    echo "appspec-site: http://127.0.0.1:53001/" >&2
+else
+    echo "ERROR: nginx не стартовал:" >&2
+    cat /config/log/nginx-error.log >&2 || true
+    cat /config/log/nginx.out >&2 || true
+    exit 1
+fi
+'''
+
+entry = ""
+
+[runtime.vars]
+CONFIG_DIR = "${APPSPEC_SITE_CONFIG:-${XDG_DATA_HOME:-$HOME/.local/share}/appspec/appspec-site}"
+
+[install]
+scope         = "user"
+launcher_name = "appspec-site-container"
+desktop       = false
+comment       = "Локальная витрина appspec (127.0.0.1:53001)"
+extra_files   = []

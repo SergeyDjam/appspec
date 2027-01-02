@@ -679,7 +679,7 @@ fn write_package_meta(model: &CatalogModel, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_search_json(model: &CatalogModel, out: &Path) -> Result<()> {
+pub(crate) fn search_json_bytes(model: &CatalogModel) -> Result<Vec<u8>> {
     let mut list: Vec<serde_json::Value> = Vec::new();
     for pkg in &model.packages {
         let Some(view) = pkg.versions.last() else {
@@ -701,7 +701,11 @@ fn write_search_json(model: &CatalogModel, out: &Path) -> Result<()> {
             .unwrap_or("")
             .cmp(b["name"].as_str().unwrap_or(""))
     });
-    let bytes = serde_json::to_vec_pretty(&list)?;
+    Ok(serde_json::to_vec_pretty(&list)?)
+}
+
+fn write_search_json(model: &CatalogModel, out: &Path) -> Result<()> {
+    let bytes = search_json_bytes(model)?;
     write_atomic(&out.join("data/search.json"), &bytes)
 }
 

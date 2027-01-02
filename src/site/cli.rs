@@ -25,13 +25,15 @@ pub enum Command {
     Build(BuildArgs),
     /// Проверить, что сайт соответствует текущим метаданным (без записи)
     Check(BuildArgs),
+    /// Открыть витрину в нативном desktop-окне (pure Rust, opt-in feature `desktop`)
+    Desktop(BuildArgs),
 }
 
 impl Command {
     pub fn args(&self) -> Option<&BuildArgs> {
         match self {
             Command::Init(_) => None,
-            Command::Build(a) | Command::Check(a) => Some(a),
+            Command::Build(a) | Command::Check(a) | Command::Desktop(a) => Some(a),
         }
     }
 
@@ -39,7 +41,7 @@ impl Command {
         match self {
             Command::Check(_) => true,
             Command::Build(a) => a.check,
-            Command::Init(_) => false,
+            Command::Init(_) | Command::Desktop(_) => false,
         }
     }
 }

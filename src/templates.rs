@@ -1144,6 +1144,96 @@ sif_file = "demo.sif"
     }
 
     #[test]
+    fn static_template_copies_local_source_tar() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let spec_path = tmp.path().join("demo.appspec");
+        std::fs::write(
+            &spec_path,
+            r#"
+[package]
+name    = "demo"
+version = "0.0.1"
+
+[build]
+base     = "alpine:3.21"
+template = "static"
+
+[build.source]
+type             = "tar"
+url              = "demo-0.0.1-linux-musl-x86_64.tar.gz"
+extract_to       = "/usr/local/bin"
+strip_components = 1
+
+[build.collect]
+binary = "/usr/local/bin/demo"
+
+[build.scratch]
+cmd = ["/usr/local/bin/demo", "--version"]
+
+[runtime]
+sif_file = "demo.sif"
+"#,
+        )
+        .unwrap();
+        let spec = crate::load_spec(&spec_path).expect("load_spec");
+        let out = render_dockerfile(&spec, tmp.path(), &spec_path).expect("render");
+        assert!(
+            out.contains("COPY demo-0.0.1-linux-musl-x86_64.tar.gz /tmp/pkg.tar.gz"),
+            "local source must be COPYed:\n{out}"
+        );
+        assert!(
+            !out.contains("ARG SRC_URL"),
+            "local source must not use wget:\n{out}"
+        );
+    }
+
+    #[test]
+    fn full_template_copies_local_source_tar() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let spec_path = tmp.path().join("demo-desktop.appspec");
+        std::fs::write(
+            &spec_path,
+            r#"
+[package]
+name    = "demo-desktop"
+version = "0.0.1"
+
+[build]
+base     = "debian:bookworm"
+template = "full"
+tools    = ["ca-certificates", "wget", "tar"]
+
+[build.source]
+type             = "tar"
+url              = "demo-desktop-0.0.1-linux-x86_64.tar.gz"
+extract_to       = "/opt/demo-desktop"
+strip_components = 1
+
+[build.apt]
+extra = ["libgl1"]
+
+[runtime]
+sif_file = "demo-desktop.sif"
+"#,
+        )
+        .unwrap();
+        let spec = crate::load_spec(&spec_path).expect("load_spec");
+        let out = render_dockerfile(&spec, tmp.path(), &spec_path).expect("render");
+        assert!(
+            out.contains("COPY demo-desktop-0.0.1-linux-x86_64.tar.gz /tmp/pkg.tar.gz"),
+            "full template must COPY local source:\n{out}"
+        );
+        assert!(
+            !out.contains("ARG SRC_URL"),
+            "local source must not use wget:\n{out}"
+        );
+        assert!(
+            out.contains("FROM scratch"),
+            "full template final stage:\n{out}"
+        );
+    }
+
+    #[test]
     fn launcher_heredoc_tag_is_deterministic() {
         let tmp = tempfile::TempDir::new().unwrap();
         let spec_path = tmp.path().join("demo.appspec");
