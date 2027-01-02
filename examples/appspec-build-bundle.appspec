@@ -1,0 +1,95 @@
+# =============================================================================
+# appspec bundle: appspec CLI + buildah + apptainer
+#
+# base:  appspec-cli (внутри /usr/local/bin/appspec)
+# comps: buildah и apptainer в chroot-sandbox, доступны через bridge-скрипты
+#        /opt/appspec/bin/buildah и /opt/appspec/bin/apptainer
+#
+# Вызов (аргументы передаются через env, т.к. bundle-лаунчер не форвардит $@):
+#   APPSPEC_ARGS="ps" appspec run ./appspec-build-bundle.appspec
+#   APPSPEC_ARGS="build -f ./arti.appspec" appspec run ./appspec-build-bundle.appspec
+#
+# Без APPSPEC_ARGS инстанс просто висит — можно зайти в него вручную:
+#   apptainer exec instance://appspec-build-<timestamp> appspec ...
+# =============================================================================
+
+[bundle]
+name        = "appspec-build"
+description = "appspec CLI + buildah + apptainer (one bundle)"
+version     = "0.1.0"
+release     = "1"
+epoch       = 0
+strict      = false
+
+[bundle.base]
+spec = "./appspec-cli.appspec"
+
+# Bundle запускает base как instance (setup-скрипт со bridge-ами уже
+# прописан codegen'ом). Если передали APPSPEC_ARGS — выполняем команду и
+# завершаемся; иначе держим instance живым.
+entry = '''
+if [ -n "${APPSPEC_ARGS:-}" ]; then
+    # shellcheck disable=SC2086
+    exec /usr/local/bin/appspec $APPSPEC_ARGS
+fi
+exec /bin/sh -c 'while true; do sleep 3600; done'
+'''
+
+# -----------------------------------------------------------------------------
+# buildah: chroot-sandbox с bridge-скриптом /opt/appspec/bin/buildah
+# -----------------------------------------------------------------------------
+[[components]]
+name    = "buildah"
+spec    = "./buildah.appspec"
+mode    = "chroot"
+provide = "buildah"
+
+# Buildah rootless хранит storage в HOME (он пробрасывается bridge-ом),
+# но emulated-слою нужны /proc и /tmp из хоста (/dev/fuse внутри /dev).
+mounts = ["/tmp", "/proc", "/dev"]
+
+# Дополнительные бинарники рантайма Buildah — тоже через bridge.
+bins = [
+    "crun",
+    "conmon",
+    "fuse-overlayfs",
+    "slirp4netns",
+    "newuidmap",
+    "newgidmap",
+]
+
+forward = [
+    "TERM", "LANG", "LC_ALL",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+    "BUILDAH_ISOLATION",
+    "CONTAINERS_STORAGE_CONF",
+]
+
+# -----------------------------------------------------------------------------
+# apptainer: chroot-sandbox с bridge-скриптом /opt/appspec/bin/apptainer
+# -----------------------------------------------------------------------------
+[[components]]
+name    = "apptainer"
+spec    = "./apptainer.appspec"
+mode    = "chroot"
+provide = "apptainer"
+
+mounts = ["/tmp", "/proc", "/dev", "/etc/resolv.conf"]
+
+# newuidmap/newgidmap уже пробрасываются компонентом buildah — не дублируем.
+bins = [
+    "squashfuse",
+    "fusermount3",
+    "mksquashfs",
+    "unsquashfs",
+    "fakeroot",
+]
+
+forward = [
+    "TERM", "LANG", "LC_ALL",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+    "APPTAINER_CACHEDIR",
+    "APPTAINER_TMPDIR",
+]

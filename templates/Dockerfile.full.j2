@@ -17,7 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 {% if build.source.type == "tar" or build.source.type == "tgz" or build.source.type == "targz" %}
-# --- tar/tgz: скачать и распаковать в extract_to ---
+# --- tar/tgz: скачать (или COPY локальный файл) и распаковать в extract_to ---
+{% if "://" in source_url %}
 ARG SRC_URL={{ source_url }}
 
 RUN set -e ; \
@@ -32,6 +33,20 @@ RUN set -e ; \
     rm -f /tmp/pkg.tar.gz ; \
     echo "=== extracted ===" ; \
     ls -la "{{ build.source.extract_to | default("/opt") }}"
+{% else %}
+COPY {{ source_url }} /tmp/pkg.tar.gz
+RUN set -e ; \
+    mkdir -p "{{ build.source.extract_to | default("/opt") }}" ; \
+    tar -xzf /tmp/pkg.tar.gz \
+        -C "{{ build.source.extract_to | default("/opt") }}" \
+{%- if build.source.strip_components %}
+        --strip-components={{ build.source.strip_components }} \
+{%- endif %}
+    ; \
+    rm -f /tmp/pkg.tar.gz ; \
+    echo "=== extracted ===" ; \
+    ls -la "{{ build.source.extract_to | default("/opt") }}"
+{% endif %}
 
 {% if build.apt.extra -%}
 RUN apt-get update && apt-get install -y --no-install-recommends \

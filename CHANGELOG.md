@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.54] - 2027-01-02
+
+### Added
+
+- **Release SIF artifacts for `appspec-mcp` and `appspec-site`.** The tag-only
+  `sif` job in `ci.yml` now downloads the x86_64 static musl tarballs from
+  `build-musl` and builds three SIFs: `appspec-<version>.sif` from
+  `appspec.appspec`, `appspec-mcp-<version>.sif` from
+  `examples/appspec-mcp.appspec`, and `appspec-site-<version>.sif` from
+  `examples/appspec-site.appspec`. All three are smoke-tested with
+  `apptainer`, uploaded in the `appspec-sif` artifact with `.sha256`, included
+  in the release `SHA256SUMS`, and attached to the GitHub Release.
+- **Local files in `[build.source].url` for static/site/full templates.** When
+  `url` has no scheme (`://`), `Dockerfile.static.j2`,
+  `Dockerfile.appspec-site.j2` and `Dockerfile.full.j2` use `COPY` from the
+  build context instead of `wget`. Release CI uses this to build the example
+  SIFs from the local tarballs before the release assets are published.
+- **`appspec-desktop` release artifact and SIF.** `examples/appspec-desktop.appspec`
+  builds `appspec-desktop-<version>.sif` from the desktop-enabled glibc
+  tarball (`releases/download/v%{version}/appspec-desktop-<version>-linux-x86_64.tar.gz`)
+  on a Debian bookworm `full` rootfs with GL/X11/Wayland/fonts packages.
+  `ci.yml` now builds `appspec --features desktop` on x86_64, packages it with
+  `scripts/package-desktop-release.sh` as
+  `appspec-desktop-<version>-linux-x86_64.tar.gz`, uploads
+  `appspec-desktop-x86_64`, builds/smoke-tests `appspec-desktop-<version>.sif`
+  in the `sif` job and publishes both the tarball and SIF (with checksums) in
+  GitHub Releases. `desktop-check` compiles the desktop feature on CI.
+
+- **Pure-Rust desktop storefront (`appspec site desktop`).** Opt-in feature
+  `desktop` opens the same storefront in a native `eframe`/`egui` window
+  (winit/glow, no WebKitGTK/WebView/GTK/Qt/Chromium/Node) over the shared
+  `appspec::site` model. Supports the same config/sources, i18n en/ru,
+  versions, catalog presentation, search, Markdown, icons (`resvg`),
+  screenshots (`image`), background refresh/ETag/gateway fallback,
+  last-known-good XDG cache, `--no-runtime`, internal history, external
+  links via system opener, and `appspec://CID` / `?=install` via the existing
+  CLI action logic. Default, static musl, SIF and package builds do not pull
+  GUI dependencies; without the feature the command prints a clear error.
+
+### Changed
+
+- `examples/appspec-site.appspec` now uses versioned
+  `sif_file = "%{name}-%{version}.sif"`; example `appspec-*.appspec` versions
+  are synchronized with the release.
+
 ## [0.6.53] - 2027-01-02
 
 ### Added

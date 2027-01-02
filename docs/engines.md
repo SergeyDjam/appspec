@@ -151,27 +151,47 @@ apptainer build --help и ищется подстрока --startscript.
 
 ## Сборка релизного SIF самого appspec
 
-Для проверки и сборки SIF-артефакта `appspec-<version>.sif` в репозитории
-есть `appspec.appspec` и шаблон `templates/Dockerfile.appspec.j2`. В
-релизном `ci.yml` на тегах версий (`startsWith(github.ref, 'refs/tags/v')`)
-работает job `sif`:
+Для проверки и сборки релизных SIF в репозитории есть `appspec.appspec`,
+`examples/appspec-mcp.appspec`, `examples/appspec-site.appspec`,
+`examples/appspec-desktop.appspec` и шаблоны
+`templates/Dockerfile.appspec.j2` / `templates/Dockerfile.appspec-site.j2`;
+desktop-спек использует встроенный `full` (Debian rootfs + GUI-библиотеки).
+`build` job на x86_64 дополнительно собирает `appspec --features desktop`,
+пакует `appspec-desktop-<version>-linux-x86_64.tar.gz` и загружает artifact
+`appspec-desktop-x86_64`.
+В релизном `ci.yml` на тегах версий (`startsWith(github.ref, 'refs/tags/v')`)
+работает job `sif` (`needs: [test-native, test-riscv64, build, build-musl]`):
 
-1. устанавливает rootless `buildah` и `apptainer`, настраивает
+1. скачивает статические tarball'ы x86_64 из `build-musl` и desktop-tarball
+   из `build`;
+2. устанавливает rootless `buildah` и `apptainer`, настраивает
    user namespaces/subuid/storage;
-2. собирает bootstrap-бинарь `appspec` и вызывает
-   `APPSPEC_ENGINE=buildah BUILDAH_ISOLATION=chroot appspec build appspec.appspec`;
-3. buildah собирает статический musl-бинарь в `rust:alpine` и экспортирует
-   OCI-архив, apptainer упаковывает его в `appspec-<version>.sif`
-   (scratch-rootfs: бинарник, CA-сертификаты, busybox, startscript);
-4. проверяет `apptainer inspect --labels` и запуск
-   `appspec --version` внутри SIF, загружает файл и `.sha256` artifact'ом
-   `appspec-sif`;
-5. job `release` проверяет наличие SIF и `.sha256`, включает контрольную
-   сумму в общий `SHA256SUMS` и прикладывает `.sif` к GitHub Release.
+3. собирает bootstrap-бинарь `appspec` и вызывает `appspec build` для:
+   - `appspec.appspec` → `appspec-<version>.sif` (статический musl-бинарь
+     собирается в `rust:alpine`, scratch-rootfs);
+   - `examples/appspec-mcp.appspec` → `appspec-mcp-<version>.sif`
+     (static-template, локальный tarball из `build-musl`);
+   - `examples/appspec-site.appspec` → `appspec-site-<version>.sif`
+     (alpine-template + nginx, локальный tarball из `build-musl`);
+   - `examples/appspec-desktop.appspec` → `appspec-desktop-<version>.sif`
+     (full-template Debian bookworm + libgl/libx11/Wayland/fonts, локальный
+     glibc desktop-tarball из `build`);
+4. проверяет `apptainer inspect --labels` и запуск (`appspec --version`,
+   `appspec-mcp --help`, `appspec-desktop --version`), загружает все SIF и
+   `.sha256` artifact'ом `appspec-sif`;
+5. job `release` проверяет наличие всех SIF/desktop-tarball и `.sha256`,
+   включает контрольные суммы в общий `SHA256SUMS` и прикладывает `*.sif` и
+   tarballs к GitHub Release.
+
+Для локальных tarball'ов в CI `[build.source].url` временных копий
+example-спеков заменяется на имя файла без схемы (`://`); шаблоны
+`static`/`appspec-site`/`full` в этом случае используют `COPY` из build
+context вместо `wget`. Для `appspec-site` также задаётся
+`APPSPEC_TEMPLATE_PATH=$PWD/templates`.
 
 Отдельный ручной workflow `.github/workflows/appspec-sif.yml`
-(`workflow_dispatch`, опциональные inputs `ref`/`version`) собирает тот же
-артефакт по запросу.
+(`workflow_dispatch`, опциональные inputs `ref`/`version`) собирает
+`appspec-<version>.sif` по запросу.
 
 Локально (при установленных rootless buildah/apptainer):
 
@@ -209,8 +229,8 @@ musl-бинарники `appspec`/`appspec-mcp` из artifact'ов `build-musl`,
 workflow и могут запускаться локально при наличии `dpkg-deb`/`rpmbuild`:
 
 ~~~
-bash scripts/package-deb.sh 0.6.53 amd64 target/x86_64-unknown-linux-musl/release dist
-bash scripts/package-rpm.sh 0.6.53 x86_64 target/x86_64-unknown-linux-musl/release dist
+bash scripts/package-deb.sh 0.6.54 amd64 target/x86_64-unknown-linux-musl/release dist
+bash scripts/package-rpm.sh 0.6.54 x86_64 target/x86_64-unknown-linux-musl/release dist
 ~~~
 
 ## Что происходит по шагам

@@ -39,7 +39,7 @@ pub fn to_html(text: &str) -> String {
     out
 }
 
-fn url_allowed(url: &str) -> bool {
+pub fn url_allowed(url: &str) -> bool {
     let trimmed = url.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('/') {
         return true;

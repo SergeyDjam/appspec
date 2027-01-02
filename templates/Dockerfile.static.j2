@@ -26,9 +26,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 {% endif %}
 
+{% if "://" in source_url %}
 ARG SRC_URL={{ source_url }}
+{% endif %}
 
 {% if build.source.type == "binary" %}
+{% if "://" in source_url %}
 RUN set -e ; \
     DEST="{{ build.source.dest | default("/usr/local/bin/tool") }}" ; \
     mkdir -p "$(dirname "$DEST")" ; \
@@ -37,8 +40,18 @@ RUN set -e ; \
     echo "=== binary info ===" ; \
     ls -la "$DEST" ; \
     file -b "$DEST" || true
+{% else %}
+COPY {{ source_url }} {{ build.source.dest | default("/usr/local/bin/tool") }}
+RUN set -e ; \
+    DEST="{{ build.source.dest | default("/usr/local/bin/tool") }}" ; \
+    chmod +x "$DEST" ; \
+    echo "=== binary info ===" ; \
+    ls -la "$DEST" ; \
+    file -b "$DEST" || true
+{% endif %}
 
 {% elif build.source.type == "tar" or build.source.type == "tgz" or build.source.type == "targz" %}
+{% if "://" in source_url %}
 RUN set -e ; \
     wget -q -O /tmp/pkg.tar.gz "$SRC_URL" ; \
     mkdir -p "{{ build.source.extract_to | default("/usr/local") }}" ; \
@@ -51,6 +64,20 @@ RUN set -e ; \
     rm -f /tmp/pkg.tar.gz ; \
     echo "=== extracted ===" ; \
     ls -la "{{ build.source.extract_to | default("/usr/local") }}"
+{% else %}
+COPY {{ source_url }} /tmp/pkg.tar.gz
+RUN set -e ; \
+    mkdir -p "{{ build.source.extract_to | default("/usr/local") }}" ; \
+    tar -xzf /tmp/pkg.tar.gz \
+        -C "{{ build.source.extract_to | default("/usr/local") }}" \
+{%- if build.source.strip_components %}
+        --strip-components={{ build.source.strip_components }} \
+{%- endif %}
+    ; \
+    rm -f /tmp/pkg.tar.gz ; \
+    echo "=== extracted ===" ; \
+    ls -la "{{ build.source.extract_to | default("/usr/local") }}"
+{% endif %}
 
 {% else %}
 RUN echo "ERROR: template 'static' requires source.type = binary|tar" >&2 ; exit 1

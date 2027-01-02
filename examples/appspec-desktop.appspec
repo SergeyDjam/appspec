@@ -1,0 +1,156 @@
+# =============================================================================
+# appspec spec: appspec-desktop (desktop storefront, pure Rust)
+#
+# Оконная витрина `appspec site desktop` (eframe/egui, без WebKitGTK/WebView)
+# из glibc-релиза appspec-desktop. Rootfs Debian bookworm с X11/Wayland/GL
+# библиотеками; окно выводится через DISPLAY/WAYLAND_DISPLAY хоста.
+# =============================================================================
+
+[package]
+name        = "appspec-desktop"
+version     = "0.6.54"
+description = "appspec-desktop — desktop-витрина пакетов appspec (pure Rust GUI)"
+
+release  = "1"
+epoch    = 0
+summary  = "Desktop appspec package storefront"
+license  = "MIT"
+url      = "https://github.com/SergeyDjam/appspec"
+vendor   = "SergeyDjam"
+packager = "appspec <appspec@example.invalid>"
+bin      = "appspec-desktop"
+
+[build]
+base     = "debian:bookworm"
+arch     = "amd64"
+# full: Debian rootfs с библиотеками GUI (ср. virt-manager/libreoffice).
+template = "full"
+tools    = ["ca-certificates", "wget", "tar"]
+
+[build.source]
+type             = "tar"
+url              = "https://github.com/SergeyDjam/appspec/releases/download/v%{version}/appspec-desktop-%{version}-linux-x86_64.tar.gz"
+extract_to       = "/opt/appspec-desktop"
+strip_components = 1
+
+[build.apt]
+extra = [
+    # --- GL / EGL / GLX (eframe/glow + glutin) ---
+    "libgl1",
+    "libegl1",
+    "libgles2",
+    "libglx0",
+    "libglx-mesa0",
+    "libgl1-mesa-dri",
+    # --- X11 / XKB / XCB ---
+    "libx11-6",
+    "libx11-xcb1",
+    "libxcb1",
+    "libxcb-render0",
+    "libxcb-shape0",
+    "libxcb-xfixes0",
+    "libxcb-randr0",
+    "libxcb-present0",
+    "libxcb-sync1",
+    "libxcb-xkb1",
+    "libxkbcommon0",
+    "libxkbcommon-x11-0",
+    "libxi6",
+    "libxcursor1",
+    "libxrandr2",
+    "libxinerama1",
+    "libxfixes3",
+    "libxrender1",
+    "libxext6",
+    # --- Wayland ---
+    "libwayland-client0",
+    "libwayland-cursor0",
+    "libwayland-egl1",
+    # --- шрифты / сертификаты / утилиты ---
+    "fontconfig",
+    "libfontconfig1",
+    "libfreetype6",
+    "fonts-dejavu-core",
+    "ca-certificates",
+    "xdg-utils",
+    "procps",
+]
+
+[build.collect]
+binary = "/opt/appspec-desktop/appspec-desktop"
+
+[build.scratch]
+workdir = "/config/home"
+cmd = ["/opt/appspec-desktop/appspec-desktop", "site", "desktop", "--help"]
+
+[build.scratch.env]
+LANG   = "C.UTF-8"
+LC_ALL = "C.UTF-8"
+HOME   = "/config/home"
+
+[runtime]
+sif_file   = "%{name}-%{version}.sif"
+image_name = "%{name}:%{version}"
+template   = "default"
+mode       = "instance"
+persist    = false
+workdir    = "/config/home"
+
+env_passthrough = [
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_SESSION_TYPE",
+]
+
+xauthority_auto = true
+pulse_auto      = false
+
+state_dirs = ["home", "cache", "state"]
+
+create_dirs = [
+    "$CONFIG_DIR/home",
+    "$CONFIG_DIR/cache",
+    "$CONFIG_DIR/state",
+]
+
+binds = [
+    "/tmp/.X11-unix:/tmp/.X11-unix",
+    "$XDG_RUNTIME_DIR:$XDG_RUNTIME_DIR",
+    "$CONFIG_DIR/home:/config/home",
+    "$CONFIG_DIR/cache:/config/cache",
+    "$CONFIG_DIR/state:/config/state",
+]
+
+optional_binds = [
+    "/dev/dri:/dev/dri",
+    "/dev/shm:/dev/shm",
+    "$HOME/.local/share/appspec/repo:/config/home/.local/share/appspec/repo:ro",
+    "$HOME/.config/appspec:/config/home/.config/appspec:ro",
+]
+
+setup = """
+export HOME=/config/home
+export XDG_CACHE_HOME=/config/cache
+export XDG_STATE_HOME=/config/state
+mkdir -p "$HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" 2>/dev/null || true
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u 2>/dev/null || echo 1000)}"
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+"""
+
+entry = 'exec /opt/appspec-desktop/appspec-desktop site desktop "$@"'
+
+[runtime.vars]
+CONFIG_DIR = "${APPSPEC_DESKTOP_CONFIG:-${XDG_DATA_HOME:-$HOME/.local/share}/appspec/appspec-desktop}"
+
+[install]
+scope         = "user"
+launcher_name = "appspec-desktop"
+desktop       = true
+categories    = ["Utility", "Development"]
+comment       = "appspec desktop storefront (pure Rust GUI)"
+extra_files   = []

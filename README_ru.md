@@ -30,6 +30,9 @@
   иконками theSVG, обновлением рантайма, упорядоченным fallback
   IPFS/IPNS-gateway и действиями «Старт»/«Установить» (`appspec://CID`,
   `appspec://CID?=install`).
+- **Desktop-витрина (`appspec site desktop`):** opt-in окно на чистом Rust
+  (`--features desktop`, `eframe`/`egui`, без WebKitGTK/WebView/GTK/Qt) над
+  той же моделью витрины, источниками, обновлением, i18n и `appspec://`.
 - **MCP-сервер (`appspec-mcp`):** workspace-член за `appspec mcp`,
   stdio/Streamable HTTP, конфиг и skills.
 - **IPFS/IPNS и федерация:** внешний kubo или встроенный offline-backend
@@ -40,8 +43,9 @@
   `--installed`), `appspec run <package>` с pull/кэшем/установленным
   launcher'ом, `appspec install` и `appspec uninstall` с user/global scope
   и `.desktop`.
-- **Релизный SIF-артефакт:** релизный CI собирает `appspec-<version>.sif` на
-  тегах версий через `appspec build appspec.appspec` в rootless buildah +
+- **Релизные SIF-артефакты:** релизный CI собирает на тегах версий
+  `appspec-<version>.sif`, `appspec-mcp-<version>.sif` и
+  `appspec-site-<version>.sif` через `appspec build` в rootless buildah +
   apptainer; ручной workflow `.github/workflows/appspec-sif.yml` остаётся для
   сборки по запросу.
 - **Linux-пакеты:** релизный CI собирает `.deb` для Debian и `.el7.x86_64.rpm`
@@ -82,14 +86,20 @@ install -m755 target/release/appspec ~/.local/bin/
 | `appspec-mcp-<ver>-linux-<arch>.tar.gz` | `appspec-mcp`, README, пример конфига |
 | `appspec-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec` (Alpine/musl) |
 | `appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec-mcp` (Alpine/musl) |
+| `appspec-desktop-<ver>-linux-x86_64.tar.gz` | desktop-`appspec` (`--features desktop`), переименован в `appspec-desktop`, README/docs |
 | `appspec-<ver>.sif` (релизный CI) | SIF со статическим musl-`appspec`, сборка в rootless buildah + apptainer |
+| `appspec-mcp-<ver>.sif` (релизный CI) | SIF с `appspec-mcp` из `examples/appspec-mcp.appspec` |
+| `appspec-site-<ver>.sif` (релизный CI) | SIF с `appspec site` + nginx из `examples/appspec-site.appspec` |
+| `appspec-desktop-<ver>.sif` (релизный CI) | SIF с `appspec-desktop` + GUI-библиотеками из `examples/appspec-desktop.appspec` |
 | `appspec_<ver>_amd64.deb` (релизный CI) | Debian-пакет (статические musl-`appspec`/`appspec-mcp`, docs, completions) |
 | `appspec-<ver>-1.el7.x86_64.rpm` (релизный CI) | RPM-пакет для CentOS 7 (статические musl-`appspec`/`appspec-mcp`, docs) |
 
 Glibc-сборки собираются для `x86_64`, `aarch64`, `riscv64`; статические
-musl-сборки — в Alpine для `x86_64` и `aarch64`. SIF-артефакт собирается
-tag-only job'ом `sif` в `ci.yml`, а `.deb`/`.rpm` — job'ом `packages`;
-все они прикладываются к GitHub Releases. Ручные workflow
+musl-сборки — в Alpine для `x86_64` и `aarch64`; desktop-tarball собирается
+для `x86_64` с `--features desktop`. SIF-артефакты (`appspec`, `appspec-mcp`,
+`appspec-site`, `appspec-desktop`) собираются tag-only job'ом `sif` в
+`ci.yml` по спекам `appspec.appspec` и `examples/`, а `.deb`/`.rpm` — job'ом
+`packages`; все они прикладываются к GitHub Releases. Ручные workflow
 `.github/workflows/appspec-sif.yml` и `.github/workflows/appspec-packages.yml`
 могут собрать их по запросу (см. [`docs/engines.md`](docs/engines.md)).
 
@@ -284,11 +294,13 @@ GitHub Pages деплоится при push job’ами `pages-build`/`pages` �
 См. [`docs/site.md`](docs/site.md) и
 [`openspec/changes/add-appspec-storefront/`](openspec/changes/add-appspec-storefront/).
 
-### Релизный SIF-артефакт
+### Релизные SIF-артефакты
 
-На тегах версий job `sif` в `.github/workflows/ci.yml` собирает
-`appspec-<version>.sif` через `appspec build appspec.appspec` в rootless
-`buildah` + `apptainer`, загружает его с `.sha256`, а job `release`
+На тегах версий job `sif` в `.github/workflows/ci.yml` собирает три SIF в
+rootless `buildah` + `apptainer`: `appspec-<version>.sif` из
+`appspec.appspec`, `appspec-mcp-<version>.sif` из
+`examples/appspec-mcp.appspec` и `appspec-site-<version>.sif` из
+`examples/appspec-site.appspec`. Он загружает их с `.sha256`, а job `release`
 прикладывает SIF к GitHub Release вместе с tar.gz и Linux-пакетами. Для
 сборки по запросу остаётся отдельный ручной workflow
 `.github/workflows/appspec-sif.yml` (`workflow_dispatch`, опциональные inputs

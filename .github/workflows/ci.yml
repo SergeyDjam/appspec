@@ -43,6 +43,26 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
 
   # -------------------------------------------------------------------------
+  # Desktop storefront feature (pure Rust, no WebView): compile check only.
+  # Default/static/SIF builds do not enable this feature.
+  # -------------------------------------------------------------------------
+  desktop-check:
+    name: check desktop feature
+    needs: lint
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop
+
+      - name: cargo check --features desktop
+        run: cargo check --locked --features desktop
+
+  # -------------------------------------------------------------------------
   # MCP workspace member: unit/integration tests (x86_64 only)
   # -------------------------------------------------------------------------
   test-mcp:
@@ -195,6 +215,29 @@ jobs:
           path: |
             dist/${{ steps.pack.outputs.mcp_name }}.tar.gz
             dist/${{ steps.pack.outputs.mcp_name }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build desktop-enabled appspec (x86_64)
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -eu
+          VERSION=$(awk -F'"' '/^version/{print $2; exit}' Cargo.toml)
+          cargo build --release --locked -p appspec --features desktop \
+            --target ${{ matrix.target }}
+          bash scripts/package-desktop-release.sh \
+            "$VERSION" \
+            "${{ matrix.arch }}" \
+            "target/${{ matrix.target }}/release" \
+            dist
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x86_64'
+        with:
+          name: appspec-desktop-x86_64
+          path: |
+            dist/appspec-desktop-*-linux-x86_64.tar.gz
+            dist/appspec-desktop-*-linux-x86_64.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -638,13 +681,28 @@ jobs:
   # -------------------------------------------------------------------------
   sif:
     name: build release SIF
-    needs: [test-native, test-riscv64]
+    needs: [test-native, test-riscv64, build, build-musl]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: appspec-musl-x86_64
+          path: sif-dl/appspec
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: appspec-mcp-musl-x86_64
+          path: sif-dl/mcp
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: appspec-desktop-x86_64
+          path: sif-dl/desktop
 
       - name: Resolve version
         id: version
@@ -719,34 +777,88 @@ jobs:
       - name: Build bootstrap appspec
         run: cargo build --release --locked -p appspec
 
-      - name: Build appspec-%{version}.sif via appspec (rootless buildah + apptainer)
+      - name: Prepare example SIF specs from local release tarballs
+        run: |
+          set -eu
+          VERSION=$(awk -F'"' '/^version/{print $2; exit}' Cargo.toml)
+          mkdir -p sif-src dist
+          cp examples/appspec-mcp.appspec examples/appspec-site.appspec \
+            examples/appspec-desktop.appspec sif-src/
+          cp sif-dl/appspec/appspec-*-linux-musl-x86_64.tar.gz sif-src/
+          cp sif-dl/mcp/appspec-mcp-*-linux-musl-x86_64.tar.gz sif-src/
+          cp sif-dl/desktop/appspec-desktop-*-linux-x86_64.tar.gz sif-src/
+          sed -i -E "s/^version[[:space:]]*=.*/version = \"${VERSION}\"/" \
+            sif-src/appspec-mcp.appspec sif-src/appspec-site.appspec \
+            sif-src/appspec-desktop.appspec
+          # Point build.source.url at the local tarball in the build context;
+          # static/site/full templates COPY local files instead of wget.
+          sed -i -E "s|^url[[:space:]]*=.*releases/download/.*|url = \"appspec-${VERSION}-linux-musl-x86_64.tar.gz\"|" \
+            sif-src/appspec-site.appspec
+          sed -i -E "s|^url[[:space:]]*=.*releases/download/.*|url = \"appspec-mcp-${VERSION}-linux-musl-x86_64.tar.gz\"|" \
+            sif-src/appspec-mcp.appspec
+          sed -i -E "s|^url[[:space:]]*=.*releases/download/.*|url = \"appspec-desktop-${VERSION}-linux-x86_64.tar.gz\"|" \
+            sif-src/appspec-desktop.appspec
+          grep -nE '^(version|url)[[:space:]]*=' \
+            sif-src/appspec-mcp.appspec sif-src/appspec-site.appspec \
+            sif-src/appspec-desktop.appspec
+
+      - name: Build release SIFs via appspec (rootless buildah + apptainer)
         env:
           VERSION: ${{ steps.version.outputs.version }}
           APPSPEC_ENGINE: buildah
           BUILDAH_ISOLATION: chroot
         run: |
           set -eu
+          # templates/ is needed for examples/appspec-site.appspec which uses
+          # template_file = "./Dockerfile.appspec-site.j2".
+          export APPSPEC_TEMPLATE_PATH="$PWD/templates"
           sed -i -E "s/^version[[:space:]]*=.*/version = \"${VERSION}\"/" appspec.appspec
           grep -n '^version' appspec.appspec
           target/release/appspec --version
+
           target/release/appspec build --force appspec.appspec
+          target/release/appspec build --force sif-src/appspec-mcp.appspec
+          target/release/appspec build --force sif-src/appspec-site.appspec
+          target/release/appspec build --force sif-src/appspec-desktop.appspec
 
           SIF="appspec-${VERSION}.sif"
-          test -f "$SIF"
-          apptainer inspect --labels "$SIF" >/dev/null
+          MCP_SIF="sif-src/appspec-mcp-${VERSION}.sif"
+          SITE_SIF="sif-src/appspec-site-${VERSION}.sif"
+          DESKTOP_SIF="sif-src/appspec-desktop-${VERSION}.sif"
+          for f in "$SIF" "$MCP_SIF" "$SITE_SIF" "$DESKTOP_SIF"; do
+            test -f "$f"
+          done
+          for f in "$SIF" "$MCP_SIF" "$SITE_SIF" "$DESKTOP_SIF"; do
+            apptainer inspect --labels "$f" >/dev/null
+          done
 
           mkdir -p dist
-          mv "$SIF" "dist/$SIF"
-          (cd dist && sha256sum "$SIF" > "$SIF.sha256")
-          ls -lh "dist/$SIF" "dist/$SIF.sha256"
+          mv "$SIF" "$MCP_SIF" "$SITE_SIF" "$DESKTOP_SIF" dist/
+          for f in \
+            "appspec-${VERSION}.sif" \
+            "appspec-mcp-${VERSION}.sif" \
+            "appspec-site-${VERSION}.sif" \
+            "appspec-desktop-${VERSION}.sif"; do
+            (cd dist && sha256sum "$f" > "$f.sha256")
+          done
+          ls -lh dist/*.sif dist/*.sif.sha256
 
-      - name: Smoke test appspec SIF (rootless apptainer)
+      - name: Smoke test release SIFs (rootless apptainer)
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -eu
           apptainer exec "dist/appspec-${VERSION}.sif" /usr/bin/appspec --version
-          apptainer inspect --labels "dist/appspec-${VERSION}.sif" | grep -q 'org.appspec.package.name'
+          apptainer exec "dist/appspec-mcp-${VERSION}.sif" /usr/local/bin/appspec-mcp --help >/dev/null
+          apptainer exec "dist/appspec-site-${VERSION}.sif" /usr/local/bin/appspec --version
+          apptainer exec "dist/appspec-desktop-${VERSION}.sif" /opt/appspec-desktop/appspec-desktop --version
+          for sif in \
+            "appspec-${VERSION}.sif" \
+            "appspec-mcp-${VERSION}.sif" \
+            "appspec-site-${VERSION}.sif" \
+            "appspec-desktop-${VERSION}.sif"; do
+            apptainer inspect --labels "dist/$sif" | grep -q 'org.appspec.package.name'
+          done
 
       - uses: actions/upload-artifact@v4
         with:
@@ -754,6 +866,12 @@ jobs:
           path: |
             dist/appspec-${{ steps.version.outputs.version }}.sif
             dist/appspec-${{ steps.version.outputs.version }}.sif.sha256
+            dist/appspec-mcp-${{ steps.version.outputs.version }}.sif
+            dist/appspec-mcp-${{ steps.version.outputs.version }}.sif.sha256
+            dist/appspec-site-${{ steps.version.outputs.version }}.sif
+            dist/appspec-site-${{ steps.version.outputs.version }}.sif.sha256
+            dist/appspec-desktop-${{ steps.version.outputs.version }}.sif
+            dist/appspec-desktop-${{ steps.version.outputs.version }}.sif.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -802,7 +920,11 @@ jobs:
           for artifact in \
             "appspec_${VERSION}_amd64.deb" \
             "appspec-${VERSION}-1.el7.x86_64.rpm" \
-            "appspec-${VERSION}.sif"; do
+            "appspec-desktop-${VERSION}-linux-x86_64.tar.gz" \
+            "appspec-${VERSION}.sif" \
+            "appspec-mcp-${VERSION}.sif" \
+            "appspec-site-${VERSION}.sif" \
+            "appspec-desktop-${VERSION}.sif"; do
             test -f "$artifact" || {
               echo "ERROR: missing $artifact" >&2
               exit 1

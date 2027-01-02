@@ -1,0 +1,126 @@
+# =============================================================================
+# appspec spec: appspec-mcp (MCP-сервер appspec)
+#
+# В релизе appspec есть как CLI `appspec`, так и сервис `appspec-mcp`.
+# Этот спек поднимает именно сервис: Streamable HTTP 127.0.0.1:8300/mcp.
+# =============================================================================
+
+[package]
+
+name        = "appspec-mcp"
+version     = "0.6.54"
+description = "appspec-mcp — MCP-сервер для appspec (Streamable HTTP)"
+
+release  = "1"
+epoch    = 0
+summary  = "appspec MCP server"
+license  = "MIT"
+url      = "https://github.com/SergeyDjam/appspec"
+vendor   = "SergeyDjam"
+packager = "appspec <appspec@example.invalid>"
+bin      = "appspec-mcp"
+
+[build]
+base     = "alpine:3.25"
+arch     = "amd64"
+template = "static"
+
+[build.source]
+type             = "tar"
+url              = "https://github.com/SergeyDjam/appspec/releases/download/v%{version}/appspec-mcp-%{version}-linux-musl-x86_64.tar.gz"
+extract_to       = "/usr/local/bin"
+strip_components = 1
+
+[build.collect]
+binary   = "/usr/local/bin/appspec-mcp"
+includes = []
+
+[build.scratch]
+workdir = "/config"
+cmd     = ["/usr/local/bin/appspec-mcp", "--config", "/config/mcp.toml"]
+
+[build.scratch.env]
+LANG          = "C.UTF-8"
+LC_ALL        = "C.UTF-8"
+SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt"
+
+[runtime]
+sif_file   = "%{name}-%{version}.sif"
+image_name = "%{name}:%{version}"
+template   = "default"
+mode       = "instance"
+persist    = true
+workdir    = "/config"
+
+env_passthrough = ["TERM", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"]
+
+state_dirs = ["log"]
+
+binds = [
+    "$CONFIG_DIR:/config",
+]
+
+optional_binds = [
+    "$HOME/.config/appspec:/config/host-appspec:ro",
+]
+
+create_dirs = ["$CONFIG_DIR/log"]
+
+setup = """
+mkdir -p /config/log /config/specs /run
+if [ ! -f /config/mcp.toml ]; then
+cat > /config/mcp.toml <<'CONF'
+schema = 1
+
+[mcp]
+name = "appspec-mcp"
+transports = ["http"]
+http_host = "127.0.0.1"
+http_port = 8300
+http_path = "/mcp"
+log_level = "info"
+log_format = "text"
+redact = ["token", "password", "secret", "api_key"]
+
+[appspec]
+binary = "appspec"
+backend = "lib"
+allowed_roots = ["/config/specs"]
+engine = "auto"
+default_dry_run = true
+
+[repo]
+allowed_roots = ["/config/specs"]
+allow_unsigned = false
+CONF
+chmod 600 /config/mcp.toml
+fi
+
+if [ -s /run/appspec-mcp.pid ] && kill -0 "$(cat /run/appspec-mcp.pid)" 2>/dev/null; then
+    echo "appspec-mcp: уже запущен (pid=$(cat /run/appspec-mcp.pid))" >&2
+else
+    /bin/busybox setsid /usr/local/bin/appspec-mcp --config /config/mcp.toml \
+        >/config/log/appspec-mcp.log 2>&1 &
+    echo $! > /run/appspec-mcp.pid
+    sleep 2
+    if kill -0 "$(cat /run/appspec-mcp.pid)" 2>/dev/null; then
+        echo "appspec-mcp: Streamable HTTP 127.0.0.1:8300/mcp" >&2
+    else
+        echo "ERROR: appspec-mcp завершился:" >&2
+        tail -50 /config/log/appspec-mcp.log >&2 || true
+        exit 1
+    fi
+fi
+"""
+
+entry = ""
+
+[runtime.vars]
+CONFIG_DIR = "${APPSPEC_MCP_CONFIG_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/appspec/appspec-mcp}"
+
+[install]
+scope         = "user"
+launcher_name = "appspec-mcp-container"
+desktop       = false
+comment       = "appspec MCP server (Streamable HTTP 127.0.0.1:8300)"
+extra_files   = []

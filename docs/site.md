@@ -333,3 +333,40 @@ appspec run 'appspec://bafy...?=install'
 допустимы только сетевые источники `http://`, `https://`, `ipns://`,
 `ipfs://`; локальные пути в URI не принимаются. Если обработчик не
 зарегистрирован, ссылка остаётся обычной — CID можно скопировать.
+
+## 8. Desktop-витрина
+
+Та же витрина открывается как нативное оконное приложение на чистом Rust
+(без WebKitGTK/WebView/GTK/Qt/Chromium/Node). Реализация — opt-in feature
+`desktop`; обычные/статические musl/SIF-сборки её не включают.
+
+```sh
+cargo build --release --features desktop
+./target/release/appspec site desktop --config site/site.toml
+```
+
+- Команда принимает те же флаги конфигурации/источника, что и
+  `appspec site build` (`--config`, `--source`, `--root`, `--from`,
+  `--catalog`, `--lang`, `--refresh`, `--ipns-gateway`/`--gateway`,
+  `--runtime`/`--no-runtime`, `--search`, `--thesvg`, `--out`).
+- Без `--out` данные/кэш пишутся в
+  `$XDG_CACHE_HOME/appspec/site-desktop/<hash>`; репозиторий и `site.toml`
+  не изменяются. Геометрия окна хранится в
+  `$XDG_STATE_HOME/appspec/site-desktop-window.txt`.
+- UI использует общий слой `appspec::site`: те же пакеты/факты, presentation-
+  каталог, i18n, поиск, Markdown, иконки (repo → встроенные → theSVG →
+  монограмма), скриншоты, версии и `appspec://CID` / `?=install`.
+- Обновление модели идёт в фоновом потоке: те же `ETag`/`index.updated`,
+  ordered gateway fallback/retry/backoff, ручное обновление и last-known-good
+  кэш (`last-known-good.json`). При свёрнутом/неактивном окне polling
+  приостанавливается и возобновляется с немедленным refresh.
+- Навигация — внутренний стек (назад/вперёд/перезагрузка); внешние
+  `http(s)`/`mailto` открываются системным обработчиком, `appspec://` —
+  через существующую логику `appspec run appspec://...`; остальные схемы
+  отклоняются.
+- В сборке без feature `appspec site desktop` печатает подсказку собрать с
+  `--features desktop` и возвращает ненулевой код.
+- Релизный SIF: `examples/appspec-desktop.appspec` собирает
+  `appspec-desktop-<version>.sif` из glibc desktop-tarball на Debian bookworm
+  с GL/X11/Wayland/шрифтами (`full`-шаблон); CI публикует и tarball
+  `appspec-desktop-<version>-linux-x86_64.tar.gz`, и SIF.

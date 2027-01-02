@@ -9,6 +9,7 @@ pub mod builtin_icons;
 pub mod catalog;
 pub mod cli;
 pub mod config;
+pub mod desktop;
 pub mod feed;
 pub mod http;
 pub mod i18n;
@@ -27,20 +28,28 @@ use anyhow::{Context, Result};
 
 use self::cli::Command;
 use self::config::Config;
+use self::model::CatalogModel;
 use self::report::Report;
 use self::source::Source;
+
+/// Shared model builder used by both the HTML site and the desktop frontend.
+pub(crate) fn load_model(cfg: &Config) -> Result<(Source, CatalogModel)> {
+    let source = Source::open(cfg)?;
+    let mut model = source.collect(cfg)?;
+    catalog::apply(&mut model.packages, &source, cfg, &mut model.warnings)?;
+    Ok((source, model))
+}
 
 pub fn run(cmd: Command) -> Result<i32> {
     let args = match &cmd {
         Command::Init(a) => return init::run(a),
+        Command::Desktop(a) => return desktop::run(a),
         Command::Build(a) | Command::Check(a) => a,
     };
     let cfg = Config::load(args)?;
     let check = cmd.is_check();
 
-    let source = Source::open(&cfg)?;
-    let mut model = source.collect(&cfg)?;
-    crate::site::catalog::apply(&mut model.packages, &source, &cfg, &mut model.warnings)?;
+    let (source, model) = load_model(&cfg)?;
     let expected = serde_json::to_vec_pretty(&model).context("serializing catalog model")?;
     let target = cfg.out.join("data/catalog.json");
 

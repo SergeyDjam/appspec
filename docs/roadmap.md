@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2027-01-02**, appspec **0.6.53**.
+Актуально на **2027-01-02**, appspec **0.6.54**.
 
 Приоритеты:
 
@@ -100,6 +100,17 @@
   rootless buildah+apptainer и загружающий `appspec-sif`; job `release`
   зависит от `packages` и `sif`, проверяет `.deb`/`.rpm`/`.sif` и их
   `.sha256`, включает их в `SHA256SUMS` и прикладывает к GitHub Release.
+- 0.6.54: в `sif` job добавлены `appspec-mcp-<version>.sif` из
+  `examples/appspec-mcp.appspec` и `appspec-site-<version>.sif` из
+  `examples/appspec-site.appspec` (сборка из локальных tarball'ов
+  `build-musl`); шаблоны `static`/`appspec-site` поддерживают локальный
+  `source.url` через `COPY`; все три SIF входят в `appspec-sif`,
+  `SHA256SUMS` и релиз; реализована opt-in desktop-витрина `appspec site
+  desktop` на чистом Rust (`eframe`/`egui` без WebKitGTK/WebView) над общим
+  слоем `appspec::site`; добавлены `examples/appspec-desktop.appspec`,
+  сборка/упаковка `appspec-desktop-<version>-linux-x86_64.tar.gz` в `build`
+  job, сборка `appspec-desktop-<version>.sif` в `sif` job и публикация обоих
+  в релизе (шаблон `full` также поддерживает локальный `source.url`).
 
 ## Осталось из прежнего плана
 
@@ -147,6 +158,12 @@
 
 - MCP: MCP Tasks extension (`T7.2b`), перевод write-операций на библиотечный
   API (`T7.1c`), метрики/tracing (`T7.3b`), локализация промптов (`T7.5`).
+- **Desktop-витрина:** та же витрина `appspec site` в нативном оконном
+  приложении на чистом Rust (opt-in feature, без WebView/WebKitGTK, общий
+  слой `appspec::site`, та же модель данных/рантайм/локализация/gateway
+  fallback/`appspec://`).
+  ТЗ, дизайн, задачи и спецификация:
+  [`openspec/changes/add-desktop-storefront/`](../openspec/changes/add-desktop-storefront/proposal.md).
 - Storefront: T8 — дополнительные языки и внешняя тема `--theme`
   (RSS/Atom уже реализованы в 0.6.39); обновление полного Markdown-описания
   из `meta.json`/каталога в рантайме (`RT-2`) — сейчас только пересборкой.
