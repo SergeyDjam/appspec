@@ -4,16 +4,18 @@
 
 ### Release CI (`ci.yml`)
 
-The x86_64 matrix entry of `build-musl` already produces the static
+The x86_64 matrix entry of `build-musl` produces the static
 `appspec`/`appspec-mcp` binaries in `rust:alpine` (target-specific
-`CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS` + `--target`). Right after
-that it:
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS` + `--target`) and uploads
+them in `appspec-musl-x86_64`/`appspec-mcp-musl-x86_64`. A dedicated
+`packages` job (`needs: build-musl`) then:
 
-1. runs `scripts/package-deb.sh` inside `debian:bookworm` and smoke-tests
+1. downloads those artifacts and extracts the static binaries to `bin/`;
+2. runs `scripts/package-deb.sh` inside `debian:bookworm` and smoke-tests
    the extracted `.deb`;
-2. runs `scripts/package-rpm.sh` inside `centos:7` (vault repos) and
+3. runs `scripts/package-rpm.sh` inside `centos:7` (vault repos) and
    smoke-tests the extracted `.rpm`;
-3. uploads artifact `appspec-packages-x86_64` with the packages and their
+4. uploads artifact `appspec-packages-x86_64` with the packages and their
    `.sha256` files.
 
 The `release` job downloads all artifacts, verifies that

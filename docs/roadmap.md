@@ -1,6 +1,6 @@
 # Roadmap
 
-Актуально на **2027-01-01**, appspec **0.6.52**.
+Актуально на **2027-01-02**, appspec **0.6.53**.
 
 Приоритеты:
 
@@ -93,6 +93,13 @@
   в proc-macro crates (`clap_derive` и др.); `.deb` и `.el7.x86_64.rpm`
   добавлены в релизный `ci.yml` (job `build-musl` x86_64), их `.sha256`
   входят в общий `SHA256SUMS`, а сами пакеты прикладываются к GitHub Release.
+- 0.6.53: пакеты вынесены в отдельный job `packages` в `ci.yml` (скачивает
+  статические musl-бинарники из `build-musl`, собирает `.deb`/`.rpm` в
+  `debian:bookworm`/`centos:7` и загружает `appspec-packages-x86_64`);
+  добавлен tag-only job `sif`, собирающий `appspec-<version>.sif` через
+  rootless buildah+apptainer и загружающий `appspec-sif`; job `release`
+  зависит от `packages` и `sif`, проверяет `.deb`/`.rpm`/`.sif` и их
+  `.sha256`, включает их в `SHA256SUMS` и прикладывает к GitHub Release.
 
 ## Осталось из прежнего плана
 

@@ -20,10 +20,11 @@
 - [x] Smoke-тесты payload внутри целевых контейнеров.
 - [x] Общий `SHA256SUMS-<version>.txt` и единый artifact
       `appspec-packages-<version>` в ручном workflow.
-- [x] Интеграция в релизный `ci.yml`: job `build-musl` (x86_64) собирает
-      пакеты и загружает `appspec-packages-x86_64`; job `release` проверяет
-      их наличие, включает `.sha256` в `SHA256SUMS` и прикладывает `.deb`/
-      `.rpm` к GitHub Release.
+- [x] Интеграция в релизный `ci.yml`: отдельный job `packages`
+      (`needs: build-musl`, скачивает статические musl-бинарники) собирает
+      пакеты и загружает `appspec-packages-x86_64`; job `release` зависит от
+      `packages` и `sif`, проверяет наличие файлов, включает `.sha256` в
+      `SHA256SUMS` и прикладывает `.deb`/`.rpm` к GitHub Release.
 
 ## T3. Documentation
 - [x] Обновить `README.md`, `README_ru.md`, `docs/engines.md`,

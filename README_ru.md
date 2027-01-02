@@ -40,9 +40,10 @@
   `--installed`), `appspec run <package>` с pull/кэшем/установленным
   launcher'ом, `appspec install` и `appspec uninstall` с user/global scope
   и `.desktop`.
-- **Релизный SIF-артефакт:** ручной workflow `.github/workflows/appspec-sif.yml`
-  собирает `appspec-<version>.sif` через `appspec build appspec.appspec` в
-  rootless buildah + apptainer.
+- **Релизный SIF-артефакт:** релизный CI собирает `appspec-<version>.sif` на
+  тегах версий через `appspec build appspec.appspec` в rootless buildah +
+  apptainer; ручной workflow `.github/workflows/appspec-sif.yml` остаётся для
+  сборки по запросу.
 - **Linux-пакеты:** релизный CI собирает `.deb` для Debian и `.el7.x86_64.rpm`
   для CentOS 7 со статическими musl-бинарниками, документацией и контрольными
   суммами и прикладывает их к GitHub Releases; ручной workflow
@@ -81,16 +82,16 @@ install -m755 target/release/appspec ~/.local/bin/
 | `appspec-mcp-<ver>-linux-<arch>.tar.gz` | `appspec-mcp`, README, пример конфига |
 | `appspec-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec` (Alpine/musl) |
 | `appspec-mcp-<ver>-linux-musl-<arch>.tar.gz` | статический `appspec-mcp` (Alpine/musl) |
-| `appspec-<ver>.sif` (ручной workflow) | SIF со статическим musl-`appspec`, сборка в rootless buildah + apptainer |
+| `appspec-<ver>.sif` (релизный CI) | SIF со статическим musl-`appspec`, сборка в rootless buildah + apptainer |
 | `appspec_<ver>_amd64.deb` (релизный CI) | Debian-пакет (статические musl-`appspec`/`appspec-mcp`, docs, completions) |
 | `appspec-<ver>-1.el7.x86_64.rpm` (релизный CI) | RPM-пакет для CentOS 7 (статические musl-`appspec`/`appspec-mcp`, docs) |
 
 Glibc-сборки собираются для `x86_64`, `aarch64`, `riscv64`; статические
 musl-сборки — в Alpine для `x86_64` и `aarch64`. SIF-артефакт собирается
-отдельным ручным workflow `.github/workflows/appspec-sif.yml`, а `.deb`/`.rpm`
-собираются x86_64 musl-job'ом в `ci.yml` и прикладываются к GitHub Releases;
-workflow `.github/workflows/appspec-packages.yml` может собрать их по запросу
-(см. [`docs/engines.md`](docs/engines.md)).
+tag-only job'ом `sif` в `ci.yml`, а `.deb`/`.rpm` — job'ом `packages`;
+все они прикладываются к GitHub Releases. Ручные workflow
+`.github/workflows/appspec-sif.yml` и `.github/workflows/appspec-packages.yml`
+могут собрать их по запросу (см. [`docs/engines.md`](docs/engines.md)).
 
 ### Bash completion
 
@@ -285,13 +286,13 @@ GitHub Pages деплоится при push job’ами `pages-build`/`pages` �
 
 ### Релизный SIF-артефакт
 
-Отдельный ручной workflow `.github/workflows/appspec-sif.yml`
-(`workflow_dispatch`, опциональные inputs `ref`/`version`) собирает
+На тегах версий job `sif` в `.github/workflows/ci.yml` собирает
 `appspec-<version>.sif` через `appspec build appspec.appspec` в rootless
-`buildah` + `apptainer`. Статический musl-бинарь `appspec` собирается
-внутри buildah; в artifact загружаются `dist/appspec-<version>.sif` и
-`.sha256`. Workflow не зависит от стабильного релизного `ci.yml`. Подробнее
-— [`docs/engines.md`](docs/engines.md).
+`buildah` + `apptainer`, загружает его с `.sha256`, а job `release`
+прикладывает SIF к GitHub Release вместе с tar.gz и Linux-пакетами. Для
+сборки по запросу остаётся отдельный ручной workflow
+`.github/workflows/appspec-sif.yml` (`workflow_dispatch`, опциональные inputs
+`ref`/`version`). Подробнее — [`docs/engines.md`](docs/engines.md).
 
 ## MCP-сервер
 

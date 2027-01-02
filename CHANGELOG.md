@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.53] - 2027-01-02
+
+### Added
+
+- **Release SIF is built and published by release CI.** `ci.yml` now has a
+  tag-only `sif` job that installs rootless `buildah`/`apptainer`, builds the
+  bootstrap `appspec`, runs `appspec build --force appspec.appspec` and
+  smoke-tests `appspec-<version>.sif`. It uploads the SIF and its `.sha256`
+  as the `appspec-sif` artifact; the `release` job verifies them, includes the
+  checksum in `SHA256SUMS`, and attaches `*.sif` to the GitHub Release. The
+  manual `.github/workflows/appspec-sif.yml` workflow remains for ad-hoc
+  builds.
+
+### Fixed
+
+- **`.deb` and `.rpm` packages are now reliably published with releases.**
+  Packaging was moved out of an inline x86_64 condition in `build-musl` into
+  a dedicated `packages` job in `ci.yml`. It downloads the static x86_64 musl
+  binaries from `build-musl`, builds and smoke-tests the Debian package in
+  `debian:bookworm` and the CentOS 7 package in `centos:7`, and uploads
+  `appspec-packages-x86_64`. The `release` job now depends on `packages` and
+  `sif`, requires the `.deb`, `.rpm`, SIF and their `.sha256` files, puts all
+  checksums into `SHA256SUMS`, and attaches `.deb`, `.rpm` and `.sif` to the
+  release.
+
 ## [0.6.52] - 2027-01-01
 
 ### Changed
